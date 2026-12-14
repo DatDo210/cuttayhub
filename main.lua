@@ -1,4 +1,4 @@
--- cuttay by Dot210 (cth) - Full Blox Fruits 2-Column Hub (Silver/Gold/Diamond Chest ESP + Aim Skill + Farm Tab)
+-- cuttay by Dot210 (CTH) - Full Blox Fruits 2-Column Hub
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
@@ -8,12 +8,13 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TeleportService = game:GetService("TeleportService")
 local HttpService = game:GetService("HttpService")
 local CollectionService = game:GetService("CollectionService")
+local UserInputService = game:GetService("UserInputService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local HUB_NAME = "cuttay by Dot210"
-local TOGGLE_SYMBOL = "cth"
+local TOGGLE_SYMBOL = "CTH"
 local CONFIG_FILE_NAME = "cuttay_by_dot210_config.json"
 
 -- ==========================================
@@ -102,7 +103,8 @@ local ESPState = {
     Chests = true,
     MirageChests = true,
     Flowers = false,
-    SpecialItems = true
+    SpecialItems = true,
+    LegendarySwords = true
 }
 
 local FarmState = {
@@ -110,6 +112,7 @@ local FarmState = {
     AutoMirageChest = false,
     AutoFruit = false,
     AimSkill = false,
+    BoostFPS = false,
     AutoStore = true,
     AutoSpecial = true,
     AutoTweenSwordDealer = false,
@@ -132,10 +135,12 @@ local alertedKeys = {}
 local visitedChestCooldown = {}
 local failedChestCount = {}
 local failedHopJobIds = {}
+local visitedHopJobIds = {[tostring(game.JobId)] = true}
 local lastTargetCheckTime = os.clock()
 local isHopping = false
 local menuVisible = true
 local scannedChestDebugCount = 0
+local fps = 60
 
 local SPECIAL_ITEM_KEYWORDS = {
     "fist of darkness",
@@ -309,7 +314,7 @@ local function sendWebhook(title, description, colorDecimal, onResult)
 end
 
 -- ==========================================
--- TIỆN ÍCH NHÂN VẬT, RƯƠNG BẠC/VÀNG/KC, ĐẢO BÍ ẨN & AIM SKILL
+-- TIỆN ÍCH NHÂN VẬT, RƯƠNG BẠC/VÀNG/KC, ÔNG BÁN KIẾM LEGEND & AIM SKILL
 -- ==========================================
 local function getCharacter()
     return LocalPlayer.Character
@@ -395,6 +400,93 @@ local function applyAimSkill()
     end
 end
 
+local function applyBoostFPS()
+    if not FarmState.BoostFPS then return end
+    pcall(function()
+        Lighting.GlobalShadows = false
+        Lighting.FogEnd = 100000
+        Lighting.Brightness = 1.5
+        if settings().Rendering then
+            settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+        end
+    end)
+    pcall(function()
+        for _, v in ipairs(Lighting:GetChildren()) do
+            if v:IsA("PostEffect") or v:IsA("Atmosphere") or v:IsA("Clouds") then
+                v.Enabled = false
+            end
+        end
+    end)
+    pcall(function()
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
+                obj.Enabled = false
+            elseif obj:IsA("BasePart") then
+                obj.CastShadow = false
+                if obj.Material == Enum.Material.Glass or obj.Material == Enum.Material.Neon or obj.Material == Enum.Material.Water then
+                    obj.Material = Enum.Material.SmoothPlastic
+                end
+            end
+        end
+    end)
+end
+
+local function clearMapEnvironment()
+    local removedCount = 0
+    local safeFolders = {
+        ["BF_ESP_Folder"] = true,
+        ["Characters"] = true,
+        ["Enemies"] = true,
+        ["NPCs"] = true,
+        ["Map"] = true,
+        ["_WorldOrigin"] = true
+    }
+
+    pcall(function()
+        for _, obj in ipairs(Workspace:GetChildren()) do
+            if not safeFolders[obj.Name] and Players:GetPlayerFromCharacter(obj) == nil then
+                if obj:IsA("Accessory") or obj:IsA("Decal") or obj:IsA("ParticleEmitter") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
+                    obj:Destroy()
+                    removedCount = removedCount + 1
+                elseif obj:IsA("BasePart") and not obj.Anchored and obj.Name ~= "Baseplate" then
+                    local lower = string.lower(obj.Name)
+                    if not string.find(lower, "chest", 1, true) and not string.find(lower, "fruit", 1, true) then
+                        obj:Destroy()
+                        removedCount = removedCount + 1
+                    end
+                end
+            end
+        end
+    end)
+
+    pcall(function()
+        for _, eff in ipairs(Workspace:GetDescendants()) do
+            if eff:IsA("ParticleEmitter") or eff:IsA("Trail") or eff:IsA("Beam") or eff:IsA("Explosion") or eff:IsA("Fire") or eff:IsA("Smoke") then
+                pcall(function()
+                    eff.Enabled = false
+                    if eff:IsA("Explosion") then eff:Destroy() end
+                end)
+                removedCount = removedCount + 1
+            elseif eff:IsA("Decal") or eff:IsA("Texture") then
+                pcall(function()
+                    eff.Transparency = 1
+                end)
+            end
+        end
+    end)
+
+    pcall(function()
+        Lighting.GlobalShadows = false
+        for _, v in ipairs(Lighting:GetChildren()) do
+            if v:IsA("PostEffect") or v:IsA("BloomEffect") or v:IsA("SunRaysEffect") or v:IsA("DepthOfFieldEffect") or v:IsA("ColorCorrectionEffect") then
+                v.Enabled = false
+            end
+        end
+    end)
+
+    return removedCount
+end
+
 local function isFruitTool(tool)
     if not tool or not tool:IsA("Tool") then return false end
     local lowerName = string.lower(tool.Name)
@@ -421,6 +513,19 @@ local function isFistOrGodChaliceTool(tool)
         end
     end
     return false
+end
+
+local function isLegendarySwordDealerNpc(obj)
+    if not obj or not obj:IsA("Model") then return false end
+    if obj:IsA("Tool") or obj:FindFirstAncestorOfClass("Tool") then return false end
+    local lname = string.lower(trimText(obj.Name))
+    if lname == "" then return false end
+    if not (string.find(lname, "legendary sword dealer", 1, true) ~= nil or string.find(lname, "sword dealer", 1, true) ~= nil) then
+        return false
+    end
+    local npcFolder = Workspace:FindFirstChild("NPCs")
+    local inNpcFolder = npcFolder ~= nil and obj:IsDescendantOf(npcFolder)
+    return inNpcFolder or (obj:FindFirstChildOfClass("Humanoid") ~= nil)
 end
 
 local function getChestPart(obj)
@@ -643,6 +748,7 @@ local Scan = {
     mirageChests = {},
     specials = {},
     keyChalice = {},
+    legSwordDealers = {},
     npc = {
         hasHaki = false, hakiInfo = "Không có",
         hasLegSword = false, legSwordInfo = "Không có",
@@ -692,8 +798,9 @@ local function refreshScan()
     if scanBusy then return end
     scanBusy = true
 
-    local chests, mirageChests, specials, keyChalice = {}, {}, {}, {}
+    local chests, mirageChests, specials, keyChalice, legSwordDealers = {}, {}, {}, {}, {}
     local seenChests = {}
+    local seenDealerKeys = {}
     local hasMirage, miragePos, mirageRadius = getMirageIslandInfo()
 
     local npc = {
@@ -719,45 +826,53 @@ local function refreshScan()
         local list = Workspace:GetDescendants()
         for i = 1, #list do
             local obj = list[i]
-            local cls = obj.ClassName
+            if not obj:IsDescendantOf(ESPFolder) then
+                local cls = obj.ClassName
 
-            if cls == "Tool" then
-                if not isHeldByPlayer(obj) and isFistOrGodChaliceTool(obj) then
-                    local handle = getToolHandle(obj)
-                    if handle then
-                        local entry = {tool = obj, part = handle}
-                        table.insert(specials, entry)
-                        table.insert(keyChalice, entry)
+                if cls == "Tool" then
+                    if not isHeldByPlayer(obj) and isFistOrGodChaliceTool(obj) then
+                        local handle = getToolHandle(obj)
+                        if handle then
+                            local entry = {tool = obj, part = handle}
+                            table.insert(specials, entry)
+                            table.insert(keyChalice, entry)
+                        end
                     end
-                end
-            elseif cls == "Model" or obj:IsA("BasePart") then
-                if isMoneyChestName(obj.Name) then
-                    addChestCandidate(obj, seenChests, chests, hasMirage, miragePos, mirageRadius, mirageChests)
-                end
+                elseif cls == "Model" or obj:IsA("BasePart") then
+                    if isMoneyChestName(obj.Name) then
+                        addChestCandidate(obj, seenChests, chests, hasMirage, miragePos, mirageRadius, mirageChests)
+                    end
 
-                if cls == "Model" then
-                    local lname = string.lower(obj.Name)
-                    local isHaki = string.find(lname, "barista cousin", 1, true)
-                        or string.find(lname, "aura editor", 1, true)
-                        or string.find(lname, "haki", 1, true)
-                    local isSword = string.find(lname, "legendary sword dealer", 1, true)
-                        or string.find(lname, "sword dealer", 1, true)
-                    if isHaki or isSword then
-                        local inNpcFolder = npcFolder ~= nil and obj:IsDescendantOf(npcFolder)
-                        if inNpcFolder or obj:FindFirstChildOfClass("Humanoid") then
-                            local part = obj:FindFirstChild("HumanoidRootPart")
-                                or obj:FindFirstChild("Head")
-                                or obj:FindFirstChildWhichIsA("BasePart")
-                            local distStr = part and (" (" .. tostring(math.floor(getDistance(part.Position))) .. "m)") or ""
-                            if isHaki then
-                                npc.hasHaki = true
-                                hakiLoc = obj.Name .. distStr
-                                if part then npc.hakiPos = part.Position end
-                            end
-                            if isSword then
-                                npc.hasLegSword = true
-                                swordLoc = obj.Name .. distStr
-                                if part then npc.swordPos = part.Position end
+                    if cls == "Model" then
+                        local lname = string.lower(obj.Name)
+                        local isHaki = string.find(lname, "barista cousin", 1, true)
+                            or string.find(lname, "aura editor", 1, true)
+                            or string.find(lname, "haki", 1, true)
+                        local isSwordDealer = isLegendarySwordDealerNpc(obj)
+                        if isHaki or isSwordDealer then
+                            local inNpcFolder = npcFolder ~= nil and obj:IsDescendantOf(npcFolder)
+                            if inNpcFolder or obj:FindFirstChildOfClass("Humanoid") then
+                                local part = obj:FindFirstChild("HumanoidRootPart")
+                                    or obj:FindFirstChild("Head")
+                                    or obj:FindFirstChildWhichIsA("BasePart")
+                                local distStr = part and (" (" .. tostring(math.floor(getDistance(part.Position))) .. "m)") or ""
+                                if isHaki then
+                                    npc.hasHaki = true
+                                    hakiLoc = obj.Name .. distStr
+                                    if part then npc.hakiPos = part.Position end
+                                end
+                                if isSwordDealer then
+                                    npc.hasLegSword = true
+                                    swordLoc = obj.Name .. distStr
+                                    if part then
+                                        npc.swordPos = part.Position
+                                        local dk = getUid(obj)
+                                        if not seenDealerKeys[dk] then
+                                            seenDealerKeys[dk] = true
+                                            table.insert(legSwordDealers, {obj = obj, part = part, name = obj.Name})
+                                        end
+                                    end
+                                end
                             end
                         end
                     end
@@ -794,6 +909,7 @@ local function refreshScan()
     Scan.mirageChests = mirageChests
     Scan.specials = specials
     Scan.keyChalice = keyChalice
+    Scan.legSwordDealers = legSwordDealers
     Scan.npc = npc
     scannedChestDebugCount = #chests
     scanBusy = false
@@ -825,7 +941,7 @@ local function findNpcPositionByKeywords(keywords)
     for _, container in ipairs(searchRoots) do
         if container then
             for _, obj in ipairs(container:GetDescendants()) do
-                if obj:IsA("Model") then
+                if obj:IsA("Model") and not obj:IsA("Tool") and not obj:FindFirstAncestorOfClass("Tool") then
                     local n = string.lower(obj.Name)
                     for _, kw in ipairs(keywords) do
                         if string.find(n, kw, 1, true) then
@@ -912,15 +1028,15 @@ local function classifyFruitSource(tool, part)
 end
 
 local function getSeaName()
-    local id = game.PlaceId
+    local id = tonumber(game.PlaceId) or 0
     if id == 2753915549 then return "Sea 1"
     elseif id == 4442272183 then return "Sea 2"
     elseif id == 7449423635 then return "Sea 3"
-    else return "Unknown (" .. tostring(id) .. ")" end
+    else return "Sea (" .. tostring(id) .. ")" end
 end
 
 local function formatTime(seconds)
-    seconds = math.max(0, math.floor(seconds))
+    seconds = math.max(0, math.floor(tonumber(seconds) or 0))
     local h = math.floor(seconds / 3600)
     local m = math.floor((seconds % 3600) / 60)
     local s = seconds % 60
@@ -958,8 +1074,8 @@ end
 
 local function getMoonStatus()
     local sky = Lighting:FindFirstChildOfClass("Sky")
-    if not sky then return "Không rõ" end
-    local tex = tostring(sky.MoonTextureId)
+    if not sky then return "Bình thường" end
+    local tex = tostring(sky.MoonTextureId or "")
     if string.find(tex, "9709149431") then return "Full Moon (100%)"
     elseif string.find(tex, "9709149052") then return "75% Moon"
     elseif string.find(tex, "9709143733") then return "50% Moon"
@@ -1012,6 +1128,7 @@ end
 local lastAttemptedServerId = nil
 local hopServerQueue = {}
 local hopLockReleaseTask = nil
+local lastTeleportFailClock = 0
 
 local function releaseHopLock(delaySec)
     if hopLockReleaseTask then
@@ -1026,6 +1143,12 @@ end
 
 TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, errorMessage)
     if player ~= LocalPlayer then return end
+    local nowT = os.clock()
+    if (nowT - lastTeleportFailClock) < 0.75 then
+        return
+    end
+    lastTeleportFailClock = nowT
+
     if lastAttemptedServerId then
         failedHopJobIds[tostring(lastAttemptedServerId)] = true
     end
@@ -1041,6 +1164,7 @@ TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, erro
         local nextId = typeof(nextEntry) == "table" and tostring(nextEntry.id or "") or tostring(nextEntry or "")
         if nextId ~= "" and nextId ~= tostring(game.JobId) and not failedHopJobIds[nextId] then
             lastAttemptedServerId = nextId
+            visitedHopJobIds[nextId] = true
             releaseHopLock(5)
             task.delay(0.25, function()
                 pcall(function()
@@ -1121,14 +1245,16 @@ end
 local function hopServer(reasonText)
     if isHopping then return false end
     isHopping = true
+    hopServerQueue = {}
     releaseHopLock(6)
     FarmStatusText = "Trạng thái: " .. (reasonText or "Đang tìm sv ít người & ping thấp...")
 
     local candidates = {}
     local seenIds = {}
     local cursor = ""
+    local curJob = tostring(game.JobId)
 
-    for _ = 1, 8 do
+    for _ = 1, 10 do
         local data = fetchServerListHttp(cursor)
         if data and typeof(data.data) == "table" then
             for _, srv in ipairs(data.data) do
@@ -1137,8 +1263,9 @@ local function hopServer(reasonText)
                 local maxPlr = tonumber(srv.maxPlayers) or 12
                 local pingVal = tonumber(srv.ping)
                 if sid ~= ""
-                    and sid ~= tostring(game.JobId)
+                    and sid ~= curJob
                     and not failedHopJobIds[sid]
+                    and not visitedHopJobIds[sid]
                     and not seenIds[sid]
                     and playing > 0
                     and playing < maxPlr then
@@ -1163,8 +1290,37 @@ local function hopServer(reasonText)
         end
     end
 
-    if #candidates == 0 and next(failedHopJobIds) ~= nil then
+    if #candidates == 0 then
+        visitedHopJobIds = {[curJob] = true}
         failedHopJobIds = {}
+        local retryCursor = ""
+        for _ = 1, 5 do
+            local data = fetchServerListHttp(retryCursor)
+            if data and typeof(data.data) == "table" then
+                for _, srv in ipairs(data.data) do
+                    local sid = tostring(srv.id or "")
+                    local playing = tonumber(srv.playing) or 0
+                    local maxPlr = tonumber(srv.maxPlayers) or 12
+                    local pingVal = tonumber(srv.ping)
+                    if sid ~= "" and sid ~= curJob and not seenIds[sid] and playing > 0 and playing < maxPlr then
+                        seenIds[sid] = true
+                        table.insert(candidates, {
+                            id = sid,
+                            playing = playing,
+                            maxPlayers = maxPlr,
+                            ping = pingVal
+                        })
+                    end
+                end
+                if typeof(data.nextPageCursor) == "string" and data.nextPageCursor ~= "" then
+                    retryCursor = data.nextPageCursor
+                else
+                    break
+                end
+            else
+                break
+            end
+        end
     end
 
     if #candidates > 0 then
@@ -1191,12 +1347,13 @@ local function hopServer(reasonText)
         end
 
         hopServerQueue = {}
-        for i = 1, math.min(#candidates, 20) do
+        for i = 1, math.min(#candidates, 25) do
             table.insert(hopServerQueue, candidates[i])
         end
 
         local firstSrv = table.remove(hopServerQueue, 1)
         lastAttemptedServerId = firstSrv.id
+        visitedHopJobIds[firstSrv.id] = true
         local pingTxt = (firstSrv.ping and firstSrv.ping > 0) and (tostring(math.floor(firstSrv.ping)) .. "ms") or "auto"
         FarmStatusText = string.format("Trạng thái: Hop sv %d/%d ng | Ping %s...", firstSrv.playing, firstSrv.maxPlayers, pingTxt)
 
@@ -1316,7 +1473,7 @@ local function createTag(adornee, tagName, titleText, color)
     local bb = Instance.new("BillboardGui")
     bb.Name = tagName
     bb.Adornee = adornee
-    bb.Size = UDim2.new(0, 210, 0, 38)
+    bb.Size = UDim2.new(0, 220, 0, 38)
     bb.StudsOffset = Vector3.new(0, 2.5, 0)
     bb.AlwaysOnTop = true
     bb.Parent = ESPFolder
@@ -1386,6 +1543,17 @@ local function updateESP()
             activeTags[tagId] = true
             local dist = math.floor(getDistance(e.part.Position))
             createTag(e.part, tagId, string.format("[FIST / CHALICE] %s\n(%dm)", e.tool.Name, dist), Color3.fromRGB(80, 255, 175))
+        end
+    end
+
+    if ESPState.LegendarySwords then
+        for _, dl in ipairs(Scan.legSwordDealers) do
+            if dl.obj and dl.obj.Parent and isLegendarySwordDealerNpc(dl.obj) and dl.part and dl.part.Parent then
+                local tagId = "ESP_LegSwordDealer_" .. getUid(dl.obj)
+                activeTags[tagId] = true
+                local dist = math.floor(getDistance(dl.part.Position))
+                createTag(dl.part, tagId, string.format("[ÔNG BÁN KIẾM LEGEND]\n(%dm)", dist), Color3.fromRGB(255, 135, 235))
+            end
         end
     end
 
@@ -1873,7 +2041,7 @@ local function loadConfigFromDeviceFile()
 end
 
 -- ==========================================
--- GIAO DIỆN 2 CỘT + NÚT TRÒN "cth"
+-- GIAO DIỆN 2 CỘT + NÚT TRÒN "CTH"
 -- ==========================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "BF_ServerStatus"
@@ -2028,6 +2196,7 @@ local PageFarm = makeContentPage()
 local PageHop = makeContentPage()
 local PageEsp = makeContentPage()
 local PageNpc = makeContentPage()
+local PageSetting = makeContentPage()
 local PageWebhook = makeContentPage()
 local PageConfig = makeContentPage()
 
@@ -2037,8 +2206,9 @@ local pages = {
     Hop = {frame = PageHop, title = "Hop Ít Người / Ping Thấp & Đảo Bí Ẩn"},
     Esp = {frame = PageEsp, title = "ESP hiển thị"},
     Npc = {frame = PageNpc, title = "NPC & Tween bay"},
+    Setting = {frame = PageSetting, title = "Setting"},
     Webhook = {frame = PageWebhook, title = "Discord Webhook"},
-    Config = {frame = PageConfig, title = "Cấu hình & File"}
+    Config = {frame = PageConfig, title = "File & Copy Config"}
 }
 
 local navButtons = {}
@@ -2095,6 +2265,7 @@ createNavButton("Farm", "Farm")
 createNavButton("Hop", "Hop Ít Ng & Ping Thấp")
 createNavButton("Esp", "ESP hiển thị")
 createNavButton("Npc", "Ông bán Kiếm & Haki")
+createNavButton("Setting", "Setting")
 createNavButton("Webhook", "Discord Webhook")
 createNavButton("Config", "File & Copy Config")
 
@@ -2193,8 +2364,8 @@ end
 -- ==========================================
 -- NỘI DUNG TRANG 1: TRẠNG THÁI VÀ MÁY CHỦ
 -- ==========================================
-local CardSessionTime = makeInfoCard(PageStatus, "Thời gian: 0h 0m 0s", 24)
-local CardServerUptime = makeInfoCard(PageStatus, "Thời gian máy chủ: 0h 0m 0s", 24)
+local CardServerAge = makeInfoCard(PageStatus, "Server đã hoạt động: 0h 0m 0s", 24)
+local CardSessionTime = makeInfoCard(PageStatus, "Thời gian phiên: 0h 0m 0s", 24)
 local CardChalice = makeInfoCard(PageStatus, "Fist of Darkness hoặc God's Chalice xuất hiện sau: Đang tính...", 28)
 local CardEvents = makeInfoCard(PageStatus, "Đảo Bí Ẩn: ✗ | Đảo Tiền Sử: ✗ | Boss: Không có", 26)
 local CardServerMeta = makeInfoCard(PageStatus, "Khu vực: ... | Người: ... | Trăng: ... | Ping/FPS: ...", 26)
@@ -2278,59 +2449,6 @@ end)
 createRowToggle(PageFarm, "Auto Equip & Store + Webhook", FarmState, "AutoStore", true)
 createRowToggle(PageFarm, "Auto Nhặt Fist / God's Chalice + Webhook", FarmState, "AutoSpecial", true)
 
-local SpeedCard = Instance.new("Frame")
-SpeedCard.Size = UDim2.new(1, 0, 0, 28)
-SpeedCard.BackgroundColor3 = Color3.fromRGB(35, 39, 48)
-SpeedCard.Parent = PageFarm
-Instance.new("UICorner", SpeedCard).CornerRadius = UDim.new(0, 6)
-
-local SpeedLbl = Instance.new("TextLabel")
-SpeedLbl.Size = UDim2.new(1, -80, 1, 0)
-SpeedLbl.Position = UDim2.new(0, 8, 0, 0)
-SpeedLbl.BackgroundTransparency = 1
-SpeedLbl.Text = "Tốc độ Bay (100-350): " .. tostring(TWEEN_SPEED)
-SpeedLbl.TextColor3 = Color3.fromRGB(232, 236, 242)
-SpeedLbl.Font = Enum.Font.GothamMedium
-SpeedLbl.TextSize = 10
-SpeedLbl.TextXAlignment = Enum.TextXAlignment.Left
-SpeedLbl.Parent = SpeedCard
-
-local MinusSpd = Instance.new("TextButton")
-MinusSpd.Size = UDim2.new(0, 32, 0, 20)
-MinusSpd.Position = UDim2.new(1, -72, 0.5, -10)
-MinusSpd.BackgroundColor3 = Color3.fromRGB(58, 64, 78)
-MinusSpd.Text = "-20"
-MinusSpd.TextColor3 = Color3.fromRGB(255, 255, 255)
-MinusSpd.Font = Enum.Font.GothamBold
-MinusSpd.TextSize = 9
-MinusSpd.Parent = SpeedCard
-Instance.new("UICorner", MinusSpd).CornerRadius = UDim.new(0, 5)
-
-local PlusSpd = Instance.new("TextButton")
-PlusSpd.Size = UDim2.new(0, 32, 0, 20)
-PlusSpd.Position = UDim2.new(1, -36, 0.5, -10)
-PlusSpd.BackgroundColor3 = Color3.fromRGB(52, 105, 205)
-PlusSpd.Text = "+20"
-PlusSpd.TextColor3 = Color3.fromRGB(255, 255, 255)
-PlusSpd.Font = Enum.Font.GothamBold
-PlusSpd.TextSize = 9
-PlusSpd.Parent = SpeedCard
-Instance.new("UICorner", PlusSpd).CornerRadius = UDim.new(0, 5)
-
-local function refreshSpeedUi()
-    TWEEN_SPEED = math.clamp(TWEEN_SPEED, MIN_SPEED, MAX_SPEED)
-    SpeedLbl.Text = "Tốc độ Bay (100-350): " .. tostring(TWEEN_SPEED)
-end
-
-MinusSpd.MouseButton1Click:Connect(function()
-    TWEEN_SPEED = math.clamp(TWEEN_SPEED - 20, MIN_SPEED, MAX_SPEED)
-    refreshSpeedUi()
-end)
-PlusSpd.MouseButton1Click:Connect(function()
-    TWEEN_SPEED = math.clamp(TWEEN_SPEED + 20, MIN_SPEED, MAX_SPEED)
-    refreshSpeedUi()
-end)
-
 local FarmStatusCard = makeInfoCard(PageFarm, FarmStatusText, 30)
 
 -- ==========================================
@@ -2360,6 +2478,7 @@ end)
 createRowToggle(PageEsp, "ESP Người chơi (Tên & HP)", ESPState, "Players", false, updateESP)
 createRowToggle(PageEsp, "ESP Trái [Spawn / Drop / Giá Beli]", ESPState, "Fruits", true, updateESP)
 createRowToggle(PageEsp, "ESP Fist of Darkness & God's Chalice", ESPState, "SpecialItems", true, updateESP)
+createRowToggle(PageEsp, "ESP Ông bán Kiếm Legend", ESPState, "LegendarySwords", true, updateESP)
 createRowToggle(PageEsp, "ESP Rương Bạc / Vàng / KC", ESPState, "Chests", true, updateESP)
 createRowToggle(PageEsp, "ESP Rương Đảo Bí Ẩn", ESPState, "MirageChests", true, updateESP)
 createRowToggle(PageEsp, "ESP Hoa Tộc V2", ESPState, "Flowers", false, updateESP)
@@ -2396,7 +2515,133 @@ createActionBtn(PageNpc, "Bay Tween 1 lần tới Ông bán Haki", Color3.fromRG
 end)
 
 -- ==========================================
--- NỘI DUNG TRANG 6: DISCORD WEBHOOK
+-- NỘI DUNG TRANG 6: SETTING (BOOST FPS + CLEAR MAP + SLIDER & Ô NHẬP TỐC BAY)
+-- ==========================================
+createRowToggle(PageSetting, "Boost FPS (Giảm đồ họa & hiệu ứng)", FarmState, "BoostFPS", false, function()
+    if FarmState.BoostFPS then
+        pcall(applyBoostFPS)
+    end
+end)
+
+local ClearMapFeedback = makeInfoCard(PageSetting, "Clear Map: Dọn hiệu ứng, decal & vật thể rác để giảm lag.", 26)
+createActionBtn(PageSetting, "Clear Map (Dọn hiệu ứng & rác map)", Color3.fromRGB(185, 68, 68), function()
+    local cnt = clearMapEnvironment()
+    ClearMapFeedback.Text = string.format("Đã Clear Map (%d mục/hiệu ứng đã xử lý).", cnt)
+end)
+
+local SpeedSliderCard = Instance.new("Frame")
+SpeedSliderCard.Size = UDim2.new(1, 0, 0, 48)
+SpeedSliderCard.BackgroundColor3 = Color3.fromRGB(35, 39, 48)
+SpeedSliderCard.Parent = PageSetting
+Instance.new("UICorner", SpeedSliderCard).CornerRadius = UDim.new(0, 6)
+
+local SpeedTitleLbl = Instance.new("TextLabel")
+SpeedTitleLbl.Size = UDim2.new(1, -74, 0, 20)
+SpeedTitleLbl.Position = UDim2.new(0, 8, 0, 3)
+SpeedTitleLbl.BackgroundTransparency = 1
+SpeedTitleLbl.Text = string.format("Tốc độ bay (%d-%d): %d", MIN_SPEED, MAX_SPEED, TWEEN_SPEED)
+SpeedTitleLbl.TextColor3 = Color3.fromRGB(232, 236, 242)
+SpeedTitleLbl.Font = Enum.Font.GothamMedium
+SpeedTitleLbl.TextSize = 10
+SpeedTitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+SpeedTitleLbl.Parent = SpeedSliderCard
+
+local SpeedNumBox = Instance.new("TextBox")
+SpeedNumBox.Size = UDim2.new(0, 58, 0, 20)
+SpeedNumBox.Position = UDim2.new(1, -66, 0, 3)
+SpeedNumBox.BackgroundColor3 = Color3.fromRGB(24, 27, 33)
+SpeedNumBox.TextColor3 = Color3.fromRGB(255, 222, 95)
+SpeedNumBox.Text = tostring(TWEEN_SPEED)
+SpeedNumBox.ClearTextOnFocus = false
+SpeedNumBox.Font = Enum.Font.GothamBold
+SpeedNumBox.TextSize = 10
+SpeedNumBox.TextXAlignment = Enum.TextXAlignment.Center
+SpeedNumBox.Parent = SpeedSliderCard
+Instance.new("UICorner", SpeedNumBox).CornerRadius = UDim.new(0, 5)
+
+local SliderTrack = Instance.new("Frame")
+SliderTrack.Size = UDim2.new(1, -16, 0, 10)
+SliderTrack.Position = UDim2.new(0, 8, 0, 30)
+SliderTrack.BackgroundColor3 = Color3.fromRGB(22, 25, 31)
+SliderTrack.BorderSizePixel = 0
+SliderTrack.Parent = SpeedSliderCard
+Instance.new("UICorner", SliderTrack).CornerRadius = UDim.new(1, 0)
+
+local SliderFill = Instance.new("Frame")
+SliderFill.Size = UDim2.new(0.5, 0, 1, 0)
+SliderFill.BackgroundColor3 = Color3.fromRGB(52, 145, 235)
+SliderFill.BorderSizePixel = 0
+SliderFill.Parent = SliderTrack
+Instance.new("UICorner", SliderFill).CornerRadius = UDim.new(1, 0)
+
+local SliderKnob = Instance.new("Frame")
+SliderKnob.Size = UDim2.new(0, 14, 0, 14)
+SliderKnob.Position = UDim2.new(0.5, -7, 0.5, -7)
+SliderKnob.BackgroundColor3 = Color3.fromRGB(255, 224, 102)
+SliderKnob.BorderSizePixel = 0
+SliderKnob.Parent = SliderTrack
+Instance.new("UICorner", SliderKnob).CornerRadius = UDim.new(1, 0)
+
+local SliderHitBtn = Instance.new("TextButton")
+SliderHitBtn.Size = UDim2.new(1, 0, 0, 20)
+SliderHitBtn.Position = UDim2.new(0, 8, 0, 25)
+SliderHitBtn.BackgroundTransparency = 1
+SliderHitBtn.Text = ""
+SliderHitBtn.Parent = SpeedSliderCard
+
+local isDraggingSpeed = false
+
+local function refreshSpeedUi(updateBoxText)
+    TWEEN_SPEED = math.clamp(math.floor(tonumber(TWEEN_SPEED) or 240), MIN_SPEED, MAX_SPEED)
+    local ratio = (TWEEN_SPEED - MIN_SPEED) / math.max(1, (MAX_SPEED - MIN_SPEED))
+    ratio = math.clamp(ratio, 0, 1)
+    SliderFill.Size = UDim2.new(ratio, 0, 1, 0)
+    SliderKnob.Position = UDim2.new(ratio, -7, 0.5, -7)
+    SpeedTitleLbl.Text = string.format("Tốc độ bay (%d-%d): %d", MIN_SPEED, MAX_SPEED, TWEEN_SPEED)
+    if updateBoxText ~= false and not SpeedNumBox:IsFocused() then
+        SpeedNumBox.Text = tostring(TWEEN_SPEED)
+    end
+end
+
+local function setSpeedFromPointerX(inputX)
+    local absPos = SliderTrack.AbsolutePosition.X
+    local absSize = math.max(1, SliderTrack.AbsoluteSize.X)
+    local alpha = math.clamp((inputX - absPos) / absSize, 0, 1)
+    TWEEN_SPEED = math.floor(MIN_SPEED + alpha * (MAX_SPEED - MIN_SPEED) + 0.5)
+    refreshSpeedUi(true)
+end
+
+SliderHitBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        isDraggingSpeed = true
+        setSpeedFromPointerX(input.Position.X)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if isDraggingSpeed and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        setSpeedFromPointerX(input.Position.X)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        isDraggingSpeed = false
+    end
+end)
+
+SpeedNumBox.FocusLost:Connect(function()
+    local parsed = tonumber(trimText(SpeedNumBox.Text))
+    if parsed then
+        TWEEN_SPEED = math.clamp(math.floor(parsed), MIN_SPEED, MAX_SPEED)
+    end
+    refreshSpeedUi(true)
+end)
+
+refreshSpeedUi(true)
+
+-- ==========================================
+-- NỘI DUNG TRANG 7: DISCORD WEBHOOK
 -- ==========================================
 local WebhookUi = {}
 do
@@ -2482,7 +2727,7 @@ do
 end
 
 -- ==========================================
--- NỘI DUNG TRANG 7: CONFIG & FILE
+-- NỘI DUNG TRANG 8: CONFIG & FILE
 -- ==========================================
 local ConfigBox = Instance.new("TextBox")
 ConfigBox.Size = UDim2.new(1, 0, 0, 82)
@@ -2510,7 +2755,7 @@ local function applyConfigString(rawText)
     end
     if typeof(decoded.speed) == "number" then
         TWEEN_SPEED = math.clamp(decoded.speed, MIN_SPEED, MAX_SPEED)
-        refreshSpeedUi()
+        refreshSpeedUi(true)
     end
     if typeof(decoded.webhook) == "string" and (decoded.webhook == "" or isValidWebhookUrl(decoded.webhook)) then
         WEBHOOK_URL = trimText(decoded.webhook)
@@ -2528,6 +2773,7 @@ local function applyConfigString(rawText)
         end
     end
     for _, fn in ipairs(toggleRefreshers) do pcall(fn) end
+    if FarmState.BoostFPS then pcall(applyBoostFPS) end
     updateESP()
     return true, "Đã áp dụng Config!"
 end
@@ -2570,11 +2816,12 @@ end)
 SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
     local q = string.lower(trimText(SearchBox.Text))
     local mapOrder = {
-        {key = "Status", words = {"trang thai", "status", "jobid", "server", "ping", "fps", "chalice", "fist", "mirage", "bi an", "boss", "4h"}},
-        {key = "Farm", words = {"farm", "ruong", "bac", "vang", "kim cuong", "kc", "dao bi an", "mirage", "chest", "fruit", "store", "toc do", "tween", "fist", "chalice", "drop", "tha trai", "1m", "beli", "aim", "skill"}},
+        {key = "Status", words = {"trang thai", "status", "jobid", "server", "ping", "fps", "chalice", "fist", "mirage", "bi an", "boss", "4h", "hoat dong"}},
+        {key = "Farm", words = {"farm", "ruong", "bac", "vang", "kim cuong", "kc", "dao bi an", "mirage", "chest", "fruit", "store", "tween", "fist", "chalice", "drop", "tha trai", "1m", "beli", "aim", "skill"}},
         {key = "Hop", words = {"hop", "ping", "it nguoi", "tele", "dao bi an", "mirage", "doi may chu", "fist", "chalice", "haki", "kiem"}},
-        {key = "Esp", words = {"esp", "nguoi", "hoa", "ruong", "bac", "vang", "kim cuong", "kc", "dao bi an", "fruit", "fist", "chalice", "beli"}},
+        {key = "Esp", words = {"esp", "nguoi", "hoa", "ruong", "bac", "vang", "kim cuong", "kc", "dao bi an", "fruit", "fist", "chalice", "beli", "legendary", "sword", "kiem"}},
         {key = "Npc", words = {"npc", "kiem", "haki", "legend", "tween"}},
+        {key = "Setting", words = {"setting", "cai dat", "boost", "fps", "clear", "map", "toc do", "bay", "slider", "nhap"}},
         {key = "Webhook", words = {"webhook", "discord", "link", "thong bao", "test"}},
         {key = "Config", words = {"config", "file", "copy", "luu", "doc"}}
     }
@@ -2600,12 +2847,14 @@ SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
 end)
 
 -- ==========================================
--- VÒNG LẶP XỬ LÝ TWEEN, FARM, AIM SKILL, ĐẢO BÍ ẨN & HOP
+-- VÒNG LẶP XỬ LÝ TWEEN, FARM, AIM SKILL, BOOST FPS, ĐẢO BÍ ẨN & HOP
 -- ==========================================
 local sessionStart = os.clock()
 
 RunService.RenderStepped:Connect(function(dt)
-    if dt > 0 then fps = math.floor(1 / dt) end
+    if typeof(dt) == "number" and dt > 0 then
+        fps = math.floor(1 / dt)
+    end
     if FarmState.AimSkill then
         pcall(applyAimSkill)
     end
@@ -2616,6 +2865,9 @@ task.spawn(function()
         scanBusy = false
         pcall(refreshScan)
         scanBusy = false
+        if FarmState.BoostFPS then
+            pcall(applyBoostFPS)
+        end
         task.wait(1.0)
     end
 end)
@@ -2858,48 +3110,78 @@ CloseBtn.MouseButton1Click:Connect(function()
     setMenuVisibility(false)
 end)
 
-local fps = 60
+local function refreshStatusCards()
+    local sea = "Unknown"
+    pcall(function() sea = getSeaName() end)
+
+    local playerCount = "0/12"
+    pcall(function()
+        playerCount = tostring(#Players:GetPlayers()) .. "/" .. tostring(Players.MaxPlayers)
+    end)
+
+    local runTime = "0h 0m 0s"
+    pcall(function()
+        runTime = formatTime(os.clock() - sessionStart)
+    end)
+
+    local serverAgeSec = 0
+    pcall(function()
+        serverAgeSec = tonumber(getServerElapsedSeconds()) or 0
+    end)
+
+    local serverAge = formatTime(serverAgeSec)
+    local next4hRem = formatTime(getNextFourHourSpawnRemaining(serverAgeSec))
+
+    local moon = "Bình thường"
+    pcall(function() moon = getMoonStatus() end)
+
+    local events = "Không có"
+    pcall(function() events = checkWorldEvents() end)
+
+    local keyChaliceFound = false
+    pcall(function() keyChaliceFound = (#findKeyOrChaliceItems() > 0) end)
+
+    local mirageFound = false
+    local prehistoricFound = false
+    pcall(function() mirageFound = hasMirageIsland() end)
+    pcall(function() prehistoricFound = hasPrehistoricIsland() end)
+
+    local ping = 0
+    pcall(function()
+        local netStats = Stats and Stats:FindFirstChild("Network")
+        local pingItem = netStats and netStats:FindFirstChild("ServerStatsItem") and netStats.ServerStatsItem:FindFirstChild("Data Ping")
+        if pingItem and typeof(pingItem.GetValue) == "function" then
+            ping = math.floor(tonumber(pingItem:GetValue()) or 0)
+        end
+    end)
+
+    local jobIdStr = tostring(game.JobId or "N/A")
+
+    CardServerAge.Text = "Server đã hoạt động: <font color='#8BD3FF'>" .. serverAge .. "</font> (Rương:" .. tostring(scannedChestDebugCount) .. ")"
+    CardSessionTime.Text = "Thời gian phiên: <font color='#E5E9F0'>" .. runTime .. "</font>"
+    if keyChaliceFound then
+        CardChalice.Text = "Fist of Darkness hoặc God's Chalice: <font color='#52E58A'>✓ Đã xuất hiện</font> (chu kỳ 4h: " .. next4hRem .. ")"
+    else
+        CardChalice.Text = "Fist of Darkness hoặc God's Chalice xuất hiện sau: <font color='#FFD166'>" .. next4hRem .. "</font>"
+    end
+    CardEvents.Text = string.format("Đảo Bí Ẩn: %s | Đảo Tiền Sử: %s | Boss: %s",
+        mirageFound and "✓" or "✗",
+        prehistoricFound and "✓" or "✗",
+        events)
+    CardServerMeta.Text = string.format("%s | Người: %s | Trăng: %s | %dms / %d FPS", sea, playerCount, moon, ping, fps)
+    CardJobId.Text = "JobID: <font color='#8BD3FF'>" .. jobIdStr .. "</font>"
+    FarmStatusCard.Text = tostring(FarmStatusText or "Trạng thái: Đang chờ")
+end
 
 task.spawn(function()
-    while ScreenGui.Parent do
-        pcall(function()
-            local sea = getSeaName()
-            local playerCount = #Players:GetPlayers() .. "/" .. tostring(Players.MaxPlayers)
-            local runTime = formatTime(os.clock() - sessionStart)
-            local serverAgeSec = getServerElapsedSeconds()
-            local serverAge = formatTime(serverAgeSec)
-            local next4hRem = formatTime(getNextFourHourSpawnRemaining(serverAgeSec))
-            local moon = getMoonStatus()
-            local events = checkWorldEvents()
-            local keyChaliceFound = #findKeyOrChaliceItems() > 0
-
-            local ping = 0
-            pcall(function()
-                ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
-            end)
-
-            CardSessionTime.Text = "Thời gian: <font color='#E5E9F0'>" .. runTime .. "</font>"
-            CardServerUptime.Text = "Thời gian máy chủ: <font color='#8BD3FF'>" .. serverAge .. "</font> (Rương:" .. tostring(scannedChestDebugCount) .. ")"
-            if keyChaliceFound then
-                CardChalice.Text = "Fist of Darkness hoặc God's Chalice: <font color='#52E58A'>✓ Đã xuất hiện</font> (chu kỳ 4h: " .. next4hRem .. ")"
-            else
-                CardChalice.Text = "Fist of Darkness hoặc God's Chalice xuất hiện sau: <font color='#FFD166'>" .. next4hRem .. "</font>"
-            end
-            CardEvents.Text = string.format("Đảo Bí Ẩn: %s | Đảo Tiền Sử: %s | Boss: %s",
-                hasMirageIsland() and "✓" or "✗",
-                hasPrehistoricIsland() and "✓" or "✗",
-                events)
-            CardServerMeta.Text = string.format("%s | Người: %s | Trăng: %s | %dms / %d FPS", sea, playerCount, moon, ping, fps)
-            CardJobId.Text = "JobID: <font color='#8BD3FF'>" .. tostring(game.JobId) .. "</font>"
-
-            FarmStatusCard.Text = FarmStatusText
-        end)
+    while ScreenGui and ScreenGui.Parent do
+        pcall(refreshStatusCards)
         task.wait(1)
     end
 end)
 
 task.spawn(function()
-    while ScreenGui.Parent do
+    while ScreenGui and ScreenGui.Parent do
         pcall(updateESP)
         task.wait(0.5)
     end
