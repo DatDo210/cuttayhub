@@ -1,13 +1,13 @@
--- cuttay by Dot210 (cth) - Full Blox Fruits 2-Column Hub (Heartbeat Mover + Full Features)
+-- cuttay by Dot210 (cth) - Full Blox Fruits 2-Column Hub (Fixed Chest ESP, AutoChest & Server Time)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
 local Stats = game:GetService("Stats")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TeleportService = game:GetService("TeleportService")
 local HttpService = game:GetService("HttpService")
+local CollectionService = game:GetService("CollectionService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -20,7 +20,7 @@ local CONFIG_FILE_NAME = "cuttay_by_dot210_config.json"
 -- CẤU HÌNH CHÍNH (TÙY CHỈNH TẠI ĐÂY)
 -- ==========================================
 local WEBHOOK_URL = ""
-local TWEEN_SPEED = 250
+local TWEEN_SPEED = 240
 local MIN_SPEED = 100
 local MAX_SPEED = 350
 local TARGET_HOP_WAIT = 4
@@ -73,6 +73,7 @@ local failedHopJobIds = {}
 local lastTargetCheckTime = os.clock()
 local isHopping = false
 local menuVisible = true
+local scannedChestDebugCount = 0
 
 local SPECIAL_ITEM_KEYWORDS = {
     "fist of darkness",
@@ -256,6 +257,7 @@ local function getChestPart(obj)
         return obj.PrimaryPart
             or obj:FindFirstChild("Root")
             or obj:FindFirstChild("Hitbox")
+            or obj:FindFirstChild("Base")
             or obj:FindFirstChildWhichIsA("BasePart", true)
     end
     return nil
@@ -268,26 +270,40 @@ local function isMoneyChestName(name)
         or string.find(lower, "special", 1, true)
         or string.find(lower, "halloween", 1, true)
         or string.find(lower, "event", 1, true)
-        or string.find(lower, "holiday", 1, true) then
+        or string.find(lower, "holiday", 1, true)
+        or string.find(lower, "quest", 1, true) then
         return false
     end
     return name == "Chest1"
         or name == "Chest2"
         or name == "Chest3"
-        or string.find(name, "^Chest%d*$") ~= nil
+        or string.find(name, "^Chest[_%d]*$") ~= nil
         or lower == "chest"
         or lower == "gold chest"
         or lower == "silver chest"
         or lower == "diamond chest"
+        or string.find(lower, "chest", 1, true) ~= nil
 end
 
 local function isChestValid(obj)
+    if not obj or not obj.Parent or not obj:IsDescendantOf(Workspace) then
+        return false
+    end
+    if obj:IsDescendantOf(ESPFolder) or (LocalPlayer.Character and obj:IsDescendantOf(LocalPlayer.Character)) then
+        return false
+    end
     local part = getChestPart(obj)
     if not part or not part.Parent or not part:IsDescendantOf(Workspace) then
         return false
     end
-    if part.Transparency >= 0.95 then
-        return false
+    -- Một số rương có part phụ trong suốt nhưng hitbox/part chính vẫn hợp lệ
+    if part:IsA("BasePart") and part.Transparency >= 0.99 then
+        local hasTouch = part:FindFirstChildOfClass("TouchTransmitter") ~= nil
+        local hasClick = part:FindFirstChildOfClass("ClickDetector") ~= nil
+        local hasPrompt = part:FindFirstChildOfClass("ProximityPrompt") ~= nil
+        if not (hasTouch or hasClick or hasPrompt) then
+            return false
+        end
     end
     local cd = part:FindFirstChildOfClass("ClickDetector")
     if cd and cd.MaxActivationDistance <= 0 then
@@ -323,8 +339,20 @@ local function triggerChestTouch(chestObj, chestPart)
         if typeof(firetouchinterest) == "function" then
             pcall(function()
                 firetouchinterest(root, p, 0)
-                task.wait(0.03)
+                task.wait(0.025)
                 firetouchinterest(root, p, 1)
+            end)
+        end
+        local prompt = p:FindFirstChildOfClass("ProximityPrompt") or (chestObj and chestObj:FindFirstChildWhichIsA("ProximityPrompt", true))
+        if prompt and typeof(fireproximityprompt) == "function" then
+            pcall(function()
+                fireproximityprompt(prompt)
+            end)
+        end
+        local cd = p:FindFirstChildOfClass("ClickDetector") or (chestObj and chestObj:FindFirstChildWhichIsA("ClickDetector", true))
+        if cd and typeof(fireclickdetector) == "function" then
+            pcall(function()
+                fireclickdetector(cd)
             end)
         end
     end
@@ -333,12 +361,7 @@ local function triggerChestTouch(chestObj, chestPart)
         local baseCf = CFrame.new(chestPart.Position) * (root.CFrame - root.CFrame.Position)
         root.CFrame = baseCf
     end)
-    task.wait(0.08)
-    pcall(function()
-        local upCf = CFrame.new(chestPart.Position + Vector3.new(0, 1.2, 0)) * (root.CFrame - root.CFrame.Position)
-        root.CFrame = upCf
-    end)
-    task.wait(0.08)
+    task.wait(0.06)
 end
 
 local function getMirageIslandInfo()
@@ -393,7 +416,7 @@ local function isPartOnMirageIsland(partPos, miragePos, radius)
 end
 
 -- ==========================================
--- BỘ QUÉT CACHE
+-- BỘ QUÉT CACHE (CÓ COLLECTION SERVICE + WORKSPACE)
 -- ==========================================
 local Scan = {
     chests = {},
@@ -419,11 +442,38 @@ local function getToolHandle(tool)
     return tool:FindFirstChild("Handle") or tool:FindFirstChildWhichIsA("BasePart")
 end
 
+local function addChestCandidate(obj, seenSet, outChests, hasMirage, miragePos, mirageRadius, outMirageChests)
+    if not obj or seenSet[obj] then return end
+    if obj:IsDescendantOf(ESPFolder) or (LocalPlayer.Character and obj:IsDescendantOf(LocalPlayer.Character)) then
+        return
+    end
+    if not isMoneyChestName(obj.Name) then return end
+
+    local parent = obj.Parent
+    local parentIsChest = parent ~= nil
+        and (parent:IsA("Model") or parent:IsA("BasePart"))
+        and isMoneyChestName(parent.Name)
+    if parentIsChest then return end
+
+    if not isChestValid(obj) then return end
+
+    seenSet[obj] = true
+    table.insert(outChests, obj)
+
+    if hasMirage and miragePos then
+        local cPart = getChestPart(obj)
+        if cPart and isPartOnMirageIsland(cPart.Position, miragePos, mirageRadius) then
+            table.insert(outMirageChests, obj)
+        end
+    end
+end
+
 local function refreshScan()
     if scanBusy then return end
     scanBusy = true
 
     local chests, mirageChests, specials, keyChalice = {}, {}, {}, {}
+    local seenChests = {}
     local hasMirage, miragePos, mirageRadius = getMirageIslandInfo()
 
     local npc = {
@@ -434,6 +484,19 @@ local function refreshScan()
     local hakiLoc, swordLoc = "", ""
     local npcFolder = Workspace:FindFirstChild("NPCs")
 
+    -- 1. Quét theo CollectionService tags phổ biến của rương
+    pcall(function()
+        local tags = {"Chest", "GoldChest", "SilverChest", "DiamondChest", "MoneyChest"}
+        for _, tagName in ipairs(tags) do
+            for _, tagged in ipairs(CollectionService:GetTagged(tagName)) do
+                if tagged:IsDescendantOf(Workspace) then
+                    addChestCandidate(tagged, seenChests, chests, hasMirage, miragePos, mirageRadius, mirageChests)
+                end
+            end
+        end
+    end)
+
+    -- 2. Quét toàn bộ Workspace
     pcall(function()
         local list = Workspace:GetDescendants()
         for i = 1, #list do
@@ -449,49 +512,34 @@ local function refreshScan()
                         table.insert(keyChalice, entry)
                     end
                 end
-            else
-                local isModel = (cls == "Model")
-                if isModel or obj:IsA("BasePart") then
-                    if isMoneyChestName(obj.Name) then
-                        local parent = obj.Parent
-                        local parentIsChest = parent ~= nil
-                            and (parent:IsA("Model") or parent:IsA("BasePart"))
-                            and isMoneyChestName(parent.Name)
-                        if not parentIsChest then
-                            table.insert(chests, obj)
-                            if hasMirage and miragePos then
-                                local cPart = getChestPart(obj)
-                                if cPart and isPartOnMirageIsland(cPart.Position, miragePos, mirageRadius) then
-                                    table.insert(mirageChests, obj)
-                                end
-                            end
-                        end
-                    end
+            elseif cls == "Model" or obj:IsA("BasePart") then
+                if isMoneyChestName(obj.Name) then
+                    addChestCandidate(obj, seenChests, chests, hasMirage, miragePos, mirageRadius, mirageChests)
+                end
 
-                    if isModel then
-                        local lname = string.lower(obj.Name)
-                        local isHaki = string.find(lname, "barista cousin", 1, true)
-                            or string.find(lname, "aura editor", 1, true)
-                            or string.find(lname, "haki", 1, true)
-                        local isSword = string.find(lname, "legendary sword dealer", 1, true)
-                            or string.find(lname, "sword dealer", 1, true)
-                        if isHaki or isSword then
-                            local inNpcFolder = npcFolder ~= nil and obj:IsDescendantOf(npcFolder)
-                            if inNpcFolder or obj:FindFirstChildOfClass("Humanoid") then
-                                local part = obj:FindFirstChild("HumanoidRootPart")
-                                    or obj:FindFirstChild("Head")
-                                    or obj:FindFirstChildWhichIsA("BasePart")
-                                local distStr = part and (" (" .. tostring(math.floor(getDistance(part.Position))) .. "m)") or ""
-                                if isHaki then
-                                    npc.hasHaki = true
-                                    hakiLoc = obj.Name .. distStr
-                                    if part then npc.hakiPos = part.Position end
-                                end
-                                if isSword then
-                                    npc.hasLegSword = true
-                                    swordLoc = obj.Name .. distStr
-                                    if part then npc.swordPos = part.Position end
-                                end
+                if cls == "Model" then
+                    local lname = string.lower(obj.Name)
+                    local isHaki = string.find(lname, "barista cousin", 1, true)
+                        or string.find(lname, "aura editor", 1, true)
+                        or string.find(lname, "haki", 1, true)
+                    local isSword = string.find(lname, "legendary sword dealer", 1, true)
+                        or string.find(lname, "sword dealer", 1, true)
+                    if isHaki or isSword then
+                        local inNpcFolder = npcFolder ~= nil and obj:IsDescendantOf(npcFolder)
+                        if inNpcFolder or obj:FindFirstChildOfClass("Humanoid") then
+                            local part = obj:FindFirstChild("HumanoidRootPart")
+                                or obj:FindFirstChild("Head")
+                                or obj:FindFirstChildWhichIsA("BasePart")
+                            local distStr = part and (" (" .. tostring(math.floor(getDistance(part.Position))) .. "m)") or ""
+                            if isHaki then
+                                npc.hasHaki = true
+                                hakiLoc = obj.Name .. distStr
+                                if part then npc.hakiPos = part.Position end
+                            end
+                            if isSword then
+                                npc.hasLegSword = true
+                                swordLoc = obj.Name .. distStr
+                                if part then npc.swordPos = part.Position end
                             end
                         end
                     end
@@ -529,6 +577,7 @@ local function refreshScan()
     Scan.specials = specials
     Scan.keyChalice = keyChalice
     Scan.npc = npc
+    scannedChestDebugCount = #chests
     scanBusy = false
 end
 
@@ -633,6 +682,23 @@ local function getNextFourHourSpawnRemaining(serverAgeSeconds)
         rem = 0
     end
     return rem
+end
+
+local function getServerElapsedSeconds()
+    local dgt = tonumber(Workspace.DistributedGameTime) or 0
+    -- Kiểm tra nếu game/server lưu thêm attribute thời gian bắt đầu hoặc uptime
+    local attrVal = Workspace:GetAttribute("ServerStartTime") or Workspace:GetAttribute("StartTime") or Workspace:GetAttribute("ServerUptime")
+    if typeof(attrVal) == "number" and attrVal > 0 then
+        if attrVal > 1e9 then
+            local diff = os.time() - attrVal
+            if diff > dgt and diff < (7 * 86400) then
+                return diff
+            end
+        elseif attrVal > dgt and attrVal < (7 * 86400) then
+            return attrVal
+        end
+    end
+    return dgt
 end
 
 local function getMoonStatus()
@@ -996,12 +1062,13 @@ local function updateESP()
                     local onMirage = hasMirage and miragePos and isPartOnMirageIsland(part.Position, miragePos, mirageRadius)
                     if not (ESPState.MirageChests and onMirage) then
                         local dist = math.floor(getDistance(part.Position))
-                        if dist <= 2500 then
+                        if dist <= 5000 then
                             local tagId = "ESP_Chest_" .. getUid(obj)
                             activeTags[tagId] = true
-                            local chestLabel = (obj.Name == "Chest3" and "Rương Tiền Kim Cương")
-                                or (obj.Name == "Chest2" and "Rương Tiền Vàng")
-                                or "Rương Tiền"
+                            local lowerN = string.lower(obj.Name)
+                            local chestLabel = (obj.Name == "Chest3" or string.find(lowerN, "diamond", 1, true)) and "Rương Kim Cương"
+                                or ((obj.Name == "Chest2" or string.find(lowerN, "gold", 1, true)) and "Rương Vàng"
+                                or "Rương Tiền")
                             createTag(part, tagId, string.format("%s (%dm)", chestLabel, dist), Color3.fromRGB(90, 230, 255))
                         end
                     end
@@ -1032,7 +1099,7 @@ local function updateESP()
             child:Destroy()
         elseif string.sub(child.Name, 1, 10) == "ESP_Chest_" or string.sub(child.Name, 1, 16) == "ESP_MirageChest_" then
             local part = child.Adornee
-            if not part or not part.Parent or part.Transparency >= 0.95 then
+            if not part or not part.Parent then
                 child:Destroy()
             end
         end
@@ -1087,7 +1154,7 @@ local function ensureHoverVelocity(root)
     if not bv then
         bv = Instance.new("BodyVelocity")
         bv.Name = "CutTay_BodyVel"
-        bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
         bv.Velocity = Vector3.zero
         bv.Parent = root
     end
@@ -1098,7 +1165,7 @@ local function tweenToPosition(targetPos, cancelCheck, opts)
     opts = opts or {}
     local yOffset = opts.yOffset or 0
     local stopRadius = opts.stopRadius or 0
-    local dwell = opts.dwell or 0.08
+    local dwell = opts.dwell or 0.06
 
     local root = getRoot()
     local hum = getHumanoid()
@@ -1132,7 +1199,6 @@ local function tweenToPosition(targetPos, cancelCheck, opts)
     local bv = ensureHoverVelocity(root)
     pcall(function()
         if hum.Sit then hum.Sit = false end
-        hum.PlatformStand = true
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
     end)
@@ -1142,7 +1208,7 @@ local function tweenToPosition(targetPos, cancelCheck, opts)
     local arrived = false
     local cancelled = false
     local startClock = os.clock()
-    local maxDuration = math.max(1.5, ((goalPos - currentPos).Magnitude / math.clamp(TWEEN_SPEED, MIN_SPEED, MAX_SPEED)) + 3.5)
+    local maxDuration = math.max(2.0, ((goalPos - currentPos).Magnitude / math.clamp(TWEEN_SPEED, MIN_SPEED, MAX_SPEED)) + 4.0)
 
     local hbConn
     hbConn = RunService.Heartbeat:Connect(function(dt)
@@ -1175,7 +1241,7 @@ local function tweenToPosition(targetPos, cancelCheck, opts)
         local toGoal = goalPos - currentPos
         local distLeft = toGoal.Magnitude
 
-        if distLeft <= math.max(2.0, stepDist) then
+        if distLeft <= math.max(2.5, stepDist) then
             currentPos = goalPos
             arrived = true
         else
@@ -1183,7 +1249,6 @@ local function tweenToPosition(targetPos, cancelCheck, opts)
         end
 
         pcall(function()
-            hum.PlatformStand = true
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
             root.CFrame = CFrame.new(currentPos) * rotOnly
@@ -1209,10 +1274,6 @@ local function tweenToPosition(targetPos, cancelCheck, opts)
         if arrived and root and root.Parent then
             root.CFrame = CFrame.new(goalPos) * rotOnly
             root.AssemblyLinearVelocity = Vector3.zero
-        end
-        if hum and hum.Health > 0 then
-            hum.PlatformStand = false
-            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
         end
     end)
 
@@ -1259,7 +1320,7 @@ local function findNearestChestFromList(list, mirageOnly)
                 if okZone then
                     local uid = getUid(obj)
                     local cdUntil = visitedChestCooldown[uid] or 0
-                    if now >= cdUntil and (failedChestCount[uid] or 0) < 4 then
+                    if now >= cdUntil and (failedChestCount[uid] or 0) < 5 then
                         local d = getDistance(part.Position)
                         if d < bestDist then
                             bestDist = d
@@ -1891,7 +1952,7 @@ PlusSpd.MouseButton1Click:Connect(function()
     refreshSpeedUi()
 end)
 
-local FarmStatusCard = makeInfoCard(PageFarm, FarmStatusText, 28)
+local FarmStatusCard = makeInfoCard(PageFarm, FarmStatusText, 30)
 
 -- ==========================================
 -- NỘI DUNG TRANG 3: HOP ÍT NGƯỜI / PING THẤP & ĐẢO BÍ ẨN
@@ -2168,7 +2229,7 @@ task.spawn(function()
         scanBusy = false
         pcall(refreshScan)
         scanBusy = false
-        task.wait(1.2)
+        task.wait(1.0)
     end
 end)
 
@@ -2272,7 +2333,7 @@ task.spawn(function()
                     FarmStatusText = string.format("Trạng thái: Bay nhặt Rương Đảo Bí Ẩn (%.0fm)", mDist)
                     local reached = tweenToPosition(mPart.Position, function()
                         return (not FarmState.AutoMirageChest) or (not isChestValid(mChest))
-                    end, {yOffset = 0, dwell = 0.08})
+                    end, {yOffset = 0, dwell = 0.06})
                     triggerChestTouch(mChest, mPart)
                     if reached then
                         failedChestCount[uid] = 0
@@ -2291,7 +2352,7 @@ task.spawn(function()
                 if chestObj and chestPart and isChestValid(chestObj) then
                     local uid = getUid(chestObj)
                     handledAction = true
-                    FarmStatusText = string.format("Trạng thái: Bay tới Rương Tiền %s (%.0fm)", chestObj.Name, dist)
+                    FarmStatusText = string.format("Trạng thái: Bay tới %s (%.0fm) | Quét:%d", chestObj.Name, dist, scannedChestDebugCount)
                     local lastPriorityCheck = 0
                     local reached = tweenToPosition(chestPart.Position, function()
                         if not FarmState.AutoChest or not isChestValid(chestObj) then
@@ -2311,7 +2372,7 @@ task.spawn(function()
                             end
                         end
                         return false
-                    end, {yOffset = 0, dwell = 0.08})
+                    end, {yOffset = 0, dwell = 0.06})
 
                     triggerChestTouch(chestObj, chestPart)
 
@@ -2325,7 +2386,7 @@ task.spawn(function()
                     updateESP()
                     task.wait(0.1)
                 else
-                    FarmStatusText = "Trạng thái: Không còn rương tiền hợp lệ gần đây"
+                    FarmStatusText = string.format("Trạng thái: Không thấy rương hợp lệ (quét được: %d)", scannedChestDebugCount)
                 end
             end
 
@@ -2366,9 +2427,9 @@ task.spawn(function()
                 lastTargetCheckTime = os.clock()
                 if not handledAction and not isHopping then
                     if not FarmState.AutoChest and not FarmState.AutoMirageChest and not FarmState.AutoFruit and not FarmState.AutoSpecial and not FarmState.AutoTweenSwordDealer and not FarmState.AutoTweenHakiDealer then
-                        FarmStatusText = "Trạng thái: Đang tắt"
+                        FarmStatusText = "Trạng thái: Đang tắt (Rương quét:" .. tostring(scannedChestDebugCount) .. ")"
                     elseif FarmState.AutoStore then
-                        FarmStatusText = "Trạng thái: Đang chờ mục tiêu để xử lý"
+                        FarmStatusText = "Trạng thái: Đang chờ mục tiêu (Rương quét:" .. tostring(scannedChestDebugCount) .. ")"
                     end
                 end
             end
@@ -2418,7 +2479,7 @@ task.spawn(function()
             local sea = getSeaName()
             local playerCount = #Players:GetPlayers() .. "/" .. tostring(Players.MaxPlayers)
             local runTime = formatTime(os.clock() - sessionStart)
-            local serverAgeSec = Workspace.DistributedGameTime
+            local serverAgeSec = getServerElapsedSeconds()
             local serverAge = formatTime(serverAgeSec)
             local next4hRem = formatTime(getNextFourHourSpawnRemaining(serverAgeSec))
             local moon = getMoonStatus()
@@ -2431,7 +2492,7 @@ task.spawn(function()
             end)
 
             CardSessionTime.Text = "Thời gian: <font color='#E5E9F0'>" .. runTime .. "</font>"
-            CardServerUptime.Text = "Thời gian máy chủ: <font color='#8BD3FF'>" .. serverAge .. "</font>"
+            CardServerUptime.Text = "Thời gian máy chủ: <font color='#8BD3FF'>" .. serverAge .. "</font> (Rương:" .. tostring(scannedChestDebugCount) .. ")"
             if keyChaliceFound then
                 CardChalice.Text = "Fist of Darkness hoặc God's Chalice: <font color='#52E58A'>✓ Đã xuất hiện</font> (chu kỳ 4h: " .. next4hRem .. ")"
             else
