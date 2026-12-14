@@ -1,4 +1,4 @@
--- cuttay by Dot210 (cth) - Full Blox Fruits 2-Column Hub (Fixed Chest ESP, AutoChest & Server Time)
+-- cuttay by Dot210 (cth) - Full Blox Fruits 2-Column Hub (Silver/Gold/Diamond Chest ESP + Aim Skill + Farm Tab)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
@@ -25,6 +25,65 @@ local MIN_SPEED = 100
 local MAX_SPEED = 350
 local TARGET_HOP_WAIT = 4
 local SPAWN_CYCLE_SECONDS = 4 * 3600
+local MIN_FRUIT_BELI_VALUE = 1000000 -- 1M Beli
+local AIM_SKILL_MAX_RANGE = 350
+
+local FRUIT_BELI_VALUES = {
+    ["rocket"] = 5000,
+    ["kilo"] = 5000,
+    ["spin"] = 7500,
+    ["blade"] = 30000,
+    ["chop"] = 30000,
+    ["spring"] = 60000,
+    ["bomb"] = 80000,
+    ["smoke"] = 100000,
+    ["spike"] = 180000,
+    ["flame"] = 250000,
+    ["ice"] = 350000,
+    ["sand"] = 420000,
+    ["dark"] = 500000,
+    ["eagle"] = 550000,
+    ["falcon"] = 300000,
+    ["diamond"] = 600000,
+    ["light"] = 650000,
+    ["rubber"] = 750000,
+    ["ghost"] = 940000,
+    ["revive"] = 550000,
+    ["magma"] = 960000,
+    ["barrier"] = 800000,
+    ["quake"] = 1000000,
+    ["buddha"] = 1200000,
+    ["love"] = 1300000,
+    ["creation"] = 1400000,
+    ["spider"] = 1500000,
+    ["string"] = 1500000,
+    ["sound"] = 1700000,
+    ["phoenix"] = 1800000,
+    ["portal"] = 1900000,
+    ["lightning"] = 2100000,
+    ["rumble"] = 2100000,
+    ["pain"] = 2300000,
+    ["paw"] = 2300000,
+    ["blizzard"] = 2400000,
+    ["gravity"] = 2500000,
+    ["mammoth"] = 2700000,
+    ["t-rex"] = 2700000,
+    ["trex"] = 2700000,
+    ["dough"] = 2800000,
+    ["shadow"] = 2900000,
+    ["venom"] = 3000000,
+    ["control"] = 3200000,
+    ["gas"] = 3200000,
+    ["spirit"] = 3400000,
+    ["soul"] = 3400000,
+    ["leopard"] = 5000000,
+    ["tiger"] = 5000000,
+    ["yeti"] = 5000000,
+    ["kitsune"] = 8000000,
+    ["dragon"] = 15000000,
+    ["east dragon"] = 15000000,
+    ["west dragon"] = 15000000
+}
 
 if PlayerGui:FindFirstChild("BF_ServerStatus") then
     PlayerGui.BF_ServerStatus:Destroy()
@@ -39,7 +98,7 @@ ESPFolder.Parent = Workspace
 
 local ESPState = {
     Players = false,
-    Fruits = false,
+    Fruits = true,
     Chests = true,
     MirageChests = true,
     Flowers = false,
@@ -50,11 +109,13 @@ local FarmState = {
     AutoChest = false,
     AutoMirageChest = false,
     AutoFruit = false,
+    AimSkill = false,
     AutoStore = true,
     AutoSpecial = true,
     AutoTweenSwordDealer = false,
     AutoTweenHakiDealer = false,
     IgnorePlayerDrop = false,
+    IgnoreUnder1MBeli = false,
     HopLowPing = true,
     HopMirage = false,
     HopKeyChalice = false,
@@ -66,6 +127,7 @@ local FarmState = {
 local FarmStatusText = "Trạng thái: Đang chờ"
 local activeTween = nil
 local knownToolSpawnTime = {}
+local recentDropBurstTracker = {}
 local alertedKeys = {}
 local visitedChestCooldown = {}
 local failedChestCount = {}
@@ -100,6 +162,62 @@ local storeCooldown = {}
 
 local function trimText(str)
     return (string.gsub(tostring(str or ""), "^%s*(.-)%s*$", "%1"))
+end
+
+local function formatBeliShort(val)
+    if typeof(val) ~= "number" or val <= 0 then
+        return "?"
+    end
+    if val >= 1000000 then
+        local m = val / 1000000
+        if m == math.floor(m) then
+            return string.format("%dM", m)
+        end
+        return string.format("%.2fM", m):gsub("0+$", ""):gsub("%.$", "")
+    elseif val >= 1000 then
+        local k = val / 1000
+        if k == math.floor(k) then
+            return string.format("%dK", k)
+        end
+        return string.format("%.1fK", k)
+    end
+    return tostring(val)
+end
+
+local function getFruitBeliValue(obj)
+    if not obj then return nil end
+    for _, attrName in ipairs({"Price", "Value", "Beli", "Cost"}) do
+        local v = obj:GetAttribute(attrName)
+        if typeof(v) == "number" and v > 0 then
+            return v
+        end
+    end
+
+    local rawName = tostring(obj.Name or "")
+    local fruitVal = obj:FindFirstChild("Fruit")
+    if fruitVal and fruitVal:IsA("StringValue") and fruitVal.Value ~= "" then
+        rawName = fruitVal.Value
+    end
+
+    local lower = string.lower(trimText(rawName))
+    lower = string.gsub(lower, "%s*fruit$", "")
+    if string.find(lower, "-", 1, true) then
+        local firstPart = string.match(lower, "^([^%-]+)")
+        if firstPart and FRUIT_BELI_VALUES[trimText(firstPart)] then
+            return FRUIT_BELI_VALUES[trimText(firstPart)]
+        end
+    end
+
+    if FRUIT_BELI_VALUES[lower] then
+        return FRUIT_BELI_VALUES[lower]
+    end
+
+    for k, price in pairs(FRUIT_BELI_VALUES) do
+        if string.find(lower, k, 1, true) then
+            return price
+        end
+    end
+    return nil
 end
 
 -- ==========================================
@@ -191,7 +309,7 @@ local function sendWebhook(title, description, colorDecimal, onResult)
 end
 
 -- ==========================================
--- TIỆN ÍCH NHÂN VẬT, RƯƠNG TIỀN, ĐẢO BÍ ẨN & SERVER
+-- TIỆN ÍCH NHÂN VẬT, RƯƠNG BẠC/VÀNG/KC, ĐẢO BÍ ẨN & AIM SKILL
 -- ==========================================
 local function getCharacter()
     return LocalPlayer.Character
@@ -211,6 +329,70 @@ local function getDistance(targetPos)
     local root = getRoot()
     if not root or not targetPos then return math.huge end
     return (root.Position - targetPos).Magnitude
+end
+
+local function findNearestAimTarget()
+    local root = getRoot()
+    if not root then return nil end
+
+    local bestPos = nil
+    local bestDist = AIM_SKILL_MAX_RANGE
+
+    local enemiesFolder = Workspace:FindFirstChild("Enemies")
+    if enemiesFolder then
+        for _, mob in ipairs(enemiesFolder:GetChildren()) do
+            if mob:IsA("Model") then
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                local hrp = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("Head") or mob:FindFirstChildWhichIsA("BasePart")
+                if hum and hum.Health > 0 and hrp and hrp.Parent then
+                    local d = (hrp.Position - root.Position).Magnitude
+                    if d < bestDist then
+                        bestDist = d
+                        bestPos = hrp.Position
+                    end
+                end
+            end
+        end
+    end
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then
+            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+            local hrp = plr.Character:FindFirstChild("HumanoidRootPart") or plr.Character:FindFirstChild("Head")
+            if hum and hum.Health > 0 and hrp and hrp.Parent then
+                local d = (hrp.Position - root.Position).Magnitude
+                if d < bestDist then
+                    bestDist = d
+                    bestPos = hrp.Position
+                end
+            end
+        end
+    end
+
+    return bestPos, bestDist
+end
+
+local function applyAimSkill()
+    if not FarmState.AimSkill then return end
+    local targetPos = findNearestAimTarget()
+    if not targetPos then return end
+
+    local cam = Workspace.CurrentCamera
+    local root = getRoot()
+    if cam then
+        pcall(function()
+            local camPos = cam.CFrame.Position
+            cam.CFrame = CFrame.lookAt(camPos, targetPos)
+        end)
+    end
+    if root then
+        pcall(function()
+            local lookFlat = Vector3.new(targetPos.X, root.Position.Y, targetPos.Z)
+            if (lookFlat - root.Position).Magnitude > 0.1 then
+                root.CFrame = CFrame.lookAt(root.Position, lookFlat)
+            end
+        end)
+    end
 end
 
 local function isFruitTool(tool)
@@ -241,14 +423,6 @@ local function isFistOrGodChaliceTool(tool)
     return false
 end
 
-local function isSpecialItemTool(tool)
-    return isFistOrGodChaliceTool(tool)
-end
-
-local function isKeyOrChaliceTool(tool)
-    return isFistOrGodChaliceTool(tool)
-end
-
 local function getChestPart(obj)
     if not obj then return nil end
     if obj:IsA("BasePart") then
@@ -261,6 +435,53 @@ local function getChestPart(obj)
             or obj:FindFirstChildWhichIsA("BasePart", true)
     end
     return nil
+end
+
+local function getChestTierInfo(obj)
+    local rawName = tostring(obj and obj.Name or "")
+    local lower = string.lower(rawName)
+    local part = getChestPart(obj)
+
+    local attrType = tostring(
+        (obj and (obj:GetAttribute("ChestType") or obj:GetAttribute("Tier") or obj:GetAttribute("Type")))
+        or (part and (part:GetAttribute("ChestType") or part:GetAttribute("Tier") or part:GetAttribute("Type")))
+        or ""
+    )
+    local attrLower = string.lower(attrType)
+
+    if rawName == "Chest3" or string.find(lower, "diamond", 1, true) or string.find(attrLower, "diamond", 1, true) or string.find(attrLower, "3", 1, true) then
+        return "Diamond", "Rương Kim Cương", Color3.fromRGB(75, 240, 255)
+    end
+    if rawName == "Chest2" or string.find(lower, "gold", 1, true) or string.find(attrLower, "gold", 1, true) or string.find(attrLower, "2", 1, true) then
+        return "Gold", "Rương Vàng", Color3.fromRGB(255, 205, 65)
+    end
+    if rawName == "Chest1" or string.find(lower, "silver", 1, true) or string.find(attrLower, "silver", 1, true) or string.find(attrLower, "1", 1, true) then
+        return "Silver", "Rương Bạc", Color3.fromRGB(205, 218, 238)
+    end
+
+    local samplePart = part
+    if obj and obj:IsA("Model") then
+        for _, child in ipairs(obj:GetChildren()) do
+            if child:IsA("BasePart") and child.Name ~= "Root" and child.Name ~= "Hitbox" then
+                samplePart = child
+                break
+            end
+        end
+    end
+
+    if samplePart and samplePart:IsA("BasePart") then
+        local c = samplePart.Color
+        local r, g, b = c.R * 255, c.G * 255, c.B * 255
+        if b > 195 and g > 195 and r < 140 then
+            return "Diamond", "Rương Kim Cương", Color3.fromRGB(75, 240, 255)
+        elseif r > 195 and g > 145 and b < 95 then
+            return "Gold", "Rương Vàng", Color3.fromRGB(255, 205, 65)
+        elseif r > 155 and g > 160 and b > 170 then
+            return "Silver", "Rương Bạc", Color3.fromRGB(205, 218, 238)
+        end
+    end
+
+    return "Silver", "Rương Bạc", Color3.fromRGB(205, 218, 238)
 end
 
 local function isMoneyChestName(name)
@@ -296,7 +517,6 @@ local function isChestValid(obj)
     if not part or not part.Parent or not part:IsDescendantOf(Workspace) then
         return false
     end
-    -- Một số rương có part phụ trong suốt nhưng hitbox/part chính vẫn hợp lệ
     if part:IsA("BasePart") and part.Transparency >= 0.99 then
         local hasTouch = part:FindFirstChildOfClass("TouchTransmitter") ~= nil
         local hasClick = part:FindFirstChildOfClass("ClickDetector") ~= nil
@@ -416,7 +636,7 @@ local function isPartOnMirageIsland(partPos, miragePos, radius)
 end
 
 -- ==========================================
--- BỘ QUÉT CACHE (CÓ COLLECTION SERVICE + WORKSPACE)
+-- BỘ QUÉT CACHE
 -- ==========================================
 local Scan = {
     chests = {},
@@ -484,7 +704,6 @@ local function refreshScan()
     local hakiLoc, swordLoc = "", ""
     local npcFolder = Workspace:FindFirstChild("NPCs")
 
-    -- 1. Quét theo CollectionService tags phổ biến của rương
     pcall(function()
         local tags = {"Chest", "GoldChest", "SilverChest", "DiamondChest", "MoneyChest"}
         for _, tagName in ipairs(tags) do
@@ -496,7 +715,6 @@ local function refreshScan()
         end
     end)
 
-    -- 2. Quét toàn bộ Workspace
     pcall(function()
         local list = Workspace:GetDescendants()
         for i = 1, #list do
@@ -636,27 +854,61 @@ local function scanSpecialNPCs()
     return Scan.npc
 end
 
+-- ==========================================
+-- PHÂN LOẠI TRÁI: SPAWN / PLAYER DROP / SPAM
+-- ==========================================
 local function classifyFruitSource(tool, part)
     local key = getUid(tool)
+    local now = os.clock()
+
     if not knownToolSpawnTime[key] then
-        local nearPlayer = false
+        local nearestPlayer = nil
+        local bestDist = 35
         if part then
             for _, plr in ipairs(Players:GetPlayers()) do
                 if plr ~= LocalPlayer and plr.Character then
                     local pRoot = plr.Character:FindFirstChild("HumanoidRootPart")
-                    if pRoot and (pRoot.Position - part.Position).Magnitude <= 28 then
-                        nearPlayer = true
-                        break
+                    if pRoot then
+                        local d = (pRoot.Position - part.Position).Magnitude
+                        if d <= bestDist then
+                            bestDist = d
+                            nearestPlayer = plr.Name
+                        end
                     end
                 end
             end
         end
+
+        local isBurstSpam = false
+        if nearestPlayer then
+            local bucket = recentDropBurstTracker[nearestPlayer]
+            if not bucket or (now - bucket.lastTime) > 15 then
+                bucket = {count = 1, lastTime = now}
+            else
+                bucket.count = bucket.count + 1
+                bucket.lastTime = now
+            end
+            recentDropBurstTracker[nearestPlayer] = bucket
+            if bucket.count >= 4 then
+                isBurstSpam = true
+            end
+        end
+
         knownToolSpawnTime[key] = {
-            time = os.clock(),
-            likelyPlayerDrop = nearPlayer
+            firstSeen = now,
+            isPlayerDrop = (nearestPlayer ~= nil),
+            isSpam = isBurstSpam
         }
     end
-    return knownToolSpawnTime[key].likelyPlayerDrop and "Player Drop" or "Spawn"
+
+    local info = knownToolSpawnTime[key]
+    if info.isSpam then
+        return "Spam"
+    end
+    if info.isPlayerDrop then
+        return "Player Drop"
+    end
+    return "Spawn"
 end
 
 local function getSeaName()
@@ -686,16 +938,19 @@ end
 
 local function getServerElapsedSeconds()
     local dgt = tonumber(Workspace.DistributedGameTime) or 0
-    -- Kiểm tra nếu game/server lưu thêm attribute thời gian bắt đầu hoặc uptime
-    local attrVal = Workspace:GetAttribute("ServerStartTime") or Workspace:GetAttribute("StartTime") or Workspace:GetAttribute("ServerUptime")
-    if typeof(attrVal) == "number" and attrVal > 0 then
-        if attrVal > 1e9 then
-            local diff = os.time() - attrVal
-            if diff > dgt and diff < (7 * 86400) then
+    for _, attrName in ipairs({"ServerUptime", "Uptime", "ElapsedTime"}) do
+        local v = Workspace:GetAttribute(attrName) or ReplicatedStorage:GetAttribute(attrName)
+        if typeof(v) == "number" and v > dgt and v < (14 * 86400) then
+            return v
+        end
+    end
+    for _, startName in ipairs({"ServerStartTime", "StartTime", "CreatedAt"}) do
+        local st = Workspace:GetAttribute(startName) or ReplicatedStorage:GetAttribute(startName)
+        if typeof(st) == "number" and st > 1e9 then
+            local diff = os.time() - st
+            if diff > dgt and diff < (14 * 86400) then
                 return diff
             end
-        elseif attrVal > dgt and attrVal < (7 * 86400) then
-            return attrVal
         end
     end
     return dgt
@@ -752,10 +1007,22 @@ local function checkWorldEvents()
 end
 
 -- ==========================================
--- HOP ÍT NGƯỜI + PING THẤP & JOIN JOBID (FIX LỖI 773)
+-- HOP ÍT NGƯỜI + PING THẤP & JOIN JOBID
 -- ==========================================
 local lastAttemptedServerId = nil
 local hopServerQueue = {}
+local hopLockReleaseTask = nil
+
+local function releaseHopLock(delaySec)
+    if hopLockReleaseTask then
+        task.cancel(hopLockReleaseTask)
+        hopLockReleaseTask = nil
+    end
+    hopLockReleaseTask = task.delay(delaySec or 4, function()
+        isHopping = false
+        hopLockReleaseTask = nil
+    end)
+end
 
 TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, errorMessage)
     if player ~= LocalPlayer then return end
@@ -764,17 +1031,18 @@ TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, erro
     end
     local errText = tostring(errorMessage or teleportResult or "")
     if string.find(errText, "773", 1, true) or string.find(string.lower(errText), "restricted", 1, true) then
-        FarmStatusText = "Trạng thái: Lỗi 773 - Nhảy sang sv ít người/ping thấp khác..."
+        FarmStatusText = "Trạng thái: Lỗi 773 - Thử server khác..."
     else
-        FarmStatusText = "Trạng thái: Teleport lỗi, đang thử server kế tiếp..."
+        FarmStatusText = "Trạng thái: Teleport lỗi, chuyển server kế tiếp..."
     end
 
-    if #hopServerQueue > 0 then
+    while #hopServerQueue > 0 do
         local nextEntry = table.remove(hopServerQueue, 1)
-        local nextId = typeof(nextEntry) == "table" and nextEntry.id or nextEntry
-        if nextId and not failedHopJobIds[nextId] then
+        local nextId = typeof(nextEntry) == "table" and tostring(nextEntry.id or "") or tostring(nextEntry or "")
+        if nextId ~= "" and nextId ~= tostring(game.JobId) and not failedHopJobIds[nextId] then
             lastAttemptedServerId = nextId
-            task.delay(0.35, function()
+            releaseHopLock(5)
+            task.delay(0.25, function()
                 pcall(function()
                     TeleportService:TeleportToPlaceInstance(game.PlaceId, nextId, LocalPlayer)
                 end)
@@ -783,8 +1051,8 @@ TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, erro
         end
     end
 
-    task.delay(0.5, function()
-        isHopping = false
+    releaseHopLock(3)
+    task.delay(0.4, function()
         pcall(function()
             TeleportService:Teleport(game.PlaceId, LocalPlayer)
         end)
@@ -837,33 +1105,30 @@ local function joinSpecificJobId(targetJobId)
     if cleaned == "" then
         return false, "Vui lòng nhập JobID trước khi Join."
     end
-    if isHopping then
-        return false, "Đang xử lý chuyển server..."
-    end
     isHopping = true
     lastAttemptedServerId = cleaned
+    releaseHopLock(5)
     local ok, err = pcall(function()
         TeleportService:TeleportToPlaceInstance(game.PlaceId, cleaned, LocalPlayer)
-    end)
-    task.delay(4, function()
-        isHopping = false
     end)
     if ok then
         return true, "Đang Join JobID: " .. cleaned
     end
+    isHopping = false
     return false, "Join lỗi: " .. tostring(err)
 end
 
 local function hopServer(reasonText)
     if isHopping then return false end
     isHopping = true
+    releaseHopLock(6)
     FarmStatusText = "Trạng thái: " .. (reasonText or "Đang tìm sv ít người & ping thấp...")
 
     local candidates = {}
     local seenIds = {}
     local cursor = ""
 
-    for _ = 1, 5 do
+    for _ = 1, 8 do
         local data = fetchServerListHttp(cursor)
         if data and typeof(data.data) == "table" then
             for _, srv in ipairs(data.data) do
@@ -879,13 +1144,12 @@ local function hopServer(reasonText)
                     and playing < maxPlr then
                     seenIds[sid] = true
                     local effectivePing = (pingVal and pingVal > 0) and pingVal or 999
-                    local score = (playing * 1000) + effectivePing
                     table.insert(candidates, {
                         id = sid,
                         playing = playing,
                         maxPlayers = maxPlr,
                         ping = pingVal,
-                        score = score
+                        score = (playing * 1000) + effectivePing
                     })
                 end
             end
@@ -897,6 +1161,10 @@ local function hopServer(reasonText)
         else
             break
         end
+    end
+
+    if #candidates == 0 and next(failedHopJobIds) ~= nil then
+        failedHopJobIds = {}
     end
 
     if #candidates > 0 then
@@ -923,7 +1191,7 @@ local function hopServer(reasonText)
         end
 
         hopServerQueue = {}
-        for i = 1, math.min(#candidates, 15) do
+        for i = 1, math.min(#candidates, 20) do
             table.insert(hopServerQueue, candidates[i])
         end
 
@@ -936,21 +1204,95 @@ local function hopServer(reasonText)
             TeleportService:TeleportToPlaceInstance(game.PlaceId, firstSrv.id, LocalPlayer)
         end)
         if okTry then
-            task.delay(5, function()
-                isHopping = false
-            end)
             return true
         end
     end
 
-    FarmStatusText = "Trạng thái: Đang tìm server ngẫu nhiên..."
+    FarmStatusText = "Trạng thái: Đang chuyển server ngẫu nhiên..."
     local okRand = pcall(function()
         TeleportService:Teleport(game.PlaceId, LocalPlayer)
     end)
-    task.delay(5, function()
+    if not okRand then
         isHopping = false
-    end)
+    end
     return okRand
+end
+
+-- ==========================================
+-- DROP TRÁI ĐÃ CÓ TRONG TÚI / ĐANG CẦM
+-- ==========================================
+local function dropOwnedFruits()
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
+    local char = getCharacter()
+    local hum = getHumanoid()
+    local root = getRoot()
+    if not char or not hum or not root then
+        return false, "Không tìm thấy nhân vật để thả trái."
+    end
+
+    local fruitTools = {}
+    for _, item in ipairs(char:GetChildren()) do
+        if isFruitTool(item) then
+            table.insert(fruitTools, item)
+        end
+    end
+    if backpack then
+        for _, item in ipairs(backpack:GetChildren()) do
+            if isFruitTool(item) then
+                table.insert(fruitTools, item)
+            end
+        end
+    end
+
+    if #fruitTools == 0 then
+        return false, "Bạn đang không cầm hoặc có trái nào trong túi để thả."
+    end
+
+    local droppedCount = 0
+    for _, tool in ipairs(fruitTools) do
+        if tool and tool.Parent then
+            local fruitName = tool.Name
+            pcall(function()
+                if tool.Parent ~= char then
+                    hum:EquipTool(tool)
+                end
+            end)
+            task.wait(0.15)
+
+            local droppedOk = false
+            pcall(function()
+                if tool.Parent == char then
+                    tool.Parent = Workspace
+                    droppedOk = true
+                end
+            end)
+            task.wait(0.1)
+
+            local handle = tool:FindFirstChild("Handle") or tool:FindFirstChildWhichIsA("BasePart")
+            if handle then
+                pcall(function()
+                    handle.CFrame = root.CFrame * CFrame.new(0, 1.5, -4)
+                    handle.AssemblyLinearVelocity = Vector3.zero
+                end)
+            end
+
+            if droppedOk and tool.Parent == Workspace then
+                droppedCount = droppedCount + 1
+                knownToolSpawnTime[getUid(tool)] = {
+                    firstSeen = os.clock(),
+                    isPlayerDrop = true,
+                    isSpam = false
+                }
+                FarmStatusText = "Trạng thái: Đã thả trái " .. fruitName
+            end
+            task.wait(0.15)
+        end
+    end
+
+    if droppedCount > 0 then
+        return true, string.format("Đã thả %d trái ra ngoài!", droppedCount)
+    end
+    return false, "Game chặn thả trực tiếp trái này (không thể drop)."
 end
 
 -- ==========================================
@@ -974,7 +1316,7 @@ local function createTag(adornee, tagName, titleText, color)
     local bb = Instance.new("BillboardGui")
     bb.Name = tagName
     bb.Adornee = adornee
-    bb.Size = UDim2.new(0, 195, 0, 38)
+    bb.Size = UDim2.new(0, 210, 0, 38)
     bb.StudsOffset = Vector3.new(0, 2.5, 0)
     bb.AlwaysOnTop = true
     bb.Parent = ESPFolder
@@ -1024,8 +1366,15 @@ local function updateESP()
                     activeTags[tagId] = true
                     local dist = math.floor(getDistance(handle.Position))
                     local srcTag = classifyFruitSource(obj, handle)
-                    local col = (srcTag == "Spawn") and Color3.fromRGB(255, 215, 70) or Color3.fromRGB(255, 140, 220)
-                    createTag(handle, tagId, string.format("[%s] %s\n(%dm)", srcTag, obj.Name, dist), col)
+                    local beliVal = getFruitBeliValue(obj)
+                    local beliTag = beliVal and ("$" .. formatBeliShort(beliVal)) or "$?"
+                    local col = Color3.fromRGB(255, 215, 70)
+                    if srcTag == "Player Drop" then
+                        col = Color3.fromRGB(255, 130, 215)
+                    elseif srcTag == "Spam" then
+                        col = Color3.fromRGB(165, 175, 195)
+                    end
+                    createTag(handle, tagId, string.format("[%s] %s [%s]\n(%dm)", srcTag, obj.Name, beliTag, dist), col)
                 end
             end
         end
@@ -1048,7 +1397,8 @@ local function updateESP()
                     local tagId = "ESP_MirageChest_" .. getUid(obj)
                     activeTags[tagId] = true
                     local dist = math.floor(getDistance(part.Position))
-                    createTag(part, tagId, string.format("[RƯƠNG ĐẢO BÍ ẨN]\n(%dm)", dist), Color3.fromRGB(255, 180, 70))
+                    local _, tierLabel = getChestTierInfo(obj)
+                    createTag(part, tagId, string.format("[ĐẢO BÍ ẨN - %s]\n(%dm)", tierLabel, dist), Color3.fromRGB(255, 180, 70))
                 end
             end
         end
@@ -1065,11 +1415,8 @@ local function updateESP()
                         if dist <= 5000 then
                             local tagId = "ESP_Chest_" .. getUid(obj)
                             activeTags[tagId] = true
-                            local lowerN = string.lower(obj.Name)
-                            local chestLabel = (obj.Name == "Chest3" or string.find(lowerN, "diamond", 1, true)) and "Rương Kim Cương"
-                                or ((obj.Name == "Chest2" or string.find(lowerN, "gold", 1, true)) and "Rương Vàng"
-                                or "Rương Tiền")
-                            createTag(part, tagId, string.format("%s (%dm)", chestLabel, dist), Color3.fromRGB(90, 230, 255))
+                            local _, chestLabel, chestColor = getChestTierInfo(obj)
+                            createTag(part, tagId, string.format("%s (%dm)", chestLabel, dist), chestColor)
                         end
                     end
                 end
@@ -1107,7 +1454,7 @@ local function updateESP()
 end
 
 -- ==========================================
--- HEARTBEAT CFRAME MOVER (FIX TWEEN RƯƠNG)
+-- HEARTBEAT CFRAME MOVER
 -- ==========================================
 local function stopCurrentTween()
     if activeTween then
@@ -1348,19 +1695,43 @@ local function findNearestMirageChest()
     return findNearestChestFromList(Scan.chests, true)
 end
 
+local function isFruitIgnoredByBeli(obj)
+    if not FarmState.IgnoreUnder1MBeli then
+        return false
+    end
+    local beliVal = getFruitBeliValue(obj)
+    if typeof(beliVal) == "number" and beliVal < MIN_FRUIT_BELI_VALUE then
+        return true
+    end
+    return false
+end
+
 local function findDroppedFruits()
     local fruits = {}
     for _, obj in ipairs(Workspace:GetChildren()) do
         if isDroppedFruitObj(obj) then
             local handle = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart")
-            if handle then
+            if handle and handle.Parent then
                 local src = classifyFruitSource(obj, handle)
-                if not (FarmState.IgnorePlayerDrop and src == "Player Drop") then
-                    table.insert(fruits, {tool = obj, part = handle, source = src})
+                local dist = getDistance(handle.Position)
+                local beliVal = getFruitBeliValue(obj)
+                local skipUnder1MBeli = isFruitIgnoredByBeli(obj)
+                local skipPlayerDrop = FarmState.IgnorePlayerDrop and (src == "Player Drop" or src == "Spam")
+                if not skipUnder1MBeli and not skipPlayerDrop then
+                    table.insert(fruits, {
+                        tool = obj,
+                        part = handle,
+                        source = src,
+                        distance = dist,
+                        beli = beliVal
+                    })
                 end
             end
         end
     end
+    table.sort(fruits, function(a, b)
+        return (a.distance or math.huge) < (b.distance or math.huge)
+    end)
     return fruits
 end
 
@@ -1662,7 +2033,7 @@ local PageConfig = makeContentPage()
 
 local pages = {
     Status = {frame = PageStatus, title = "Trạng thái và máy chủ"},
-    Farm = {frame = PageFarm, title = "Auto Farm Rương Tiền & Đảo Bí Ẩn"},
+    Farm = {frame = PageFarm, title = "Farm"},
     Hop = {frame = PageHop, title = "Hop Ít Người / Ping Thấp & Đảo Bí Ẩn"},
     Esp = {frame = PageEsp, title = "ESP hiển thị"},
     Npc = {frame = PageNpc, title = "NPC & Tween bay"},
@@ -1720,7 +2091,7 @@ local function createNavButton(key, labelText)
 end
 
 createNavButton("Status", "Trạng thái và máy chủ")
-createNavButton("Farm", "Auto Farm Rương Tiền")
+createNavButton("Farm", "Farm")
 createNavButton("Hop", "Hop Ít Ng & Ping Thấp")
 createNavButton("Esp", "ESP hiển thị")
 createNavButton("Npc", "Ông bán Kiếm & Haki")
@@ -1890,12 +2261,20 @@ JoinJobBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ==========================================
--- NỘI DUNG TRANG 2: AUTO FARM RƯƠNG TIỀN & ĐẢO BÍ ẨN
+-- NỘI DUNG TRANG 2: FARM
 -- ==========================================
-createRowToggle(PageFarm, "Auto Farm Rương Tiền", FarmState, "AutoChest", false)
+createRowToggle(PageFarm, "Auto Farm Rương", FarmState, "AutoChest", false)
 createRowToggle(PageFarm, "Auto Nhặt Rương Đảo Bí Ẩn", FarmState, "AutoMirageChest", false)
 createRowToggle(PageFarm, "Auto Collect Fruit (Tween trái)", FarmState, "AutoFruit", false)
-createRowToggle(PageFarm, "Bỏ qua trái Player Drop (Chỉ Spawn)", FarmState, "IgnorePlayerDrop", false)
+createRowToggle(PageFarm, "Aim Skill (Tự khóa mục tiêu)", FarmState, "AimSkill", false)
+createRowToggle(PageFarm, "Bỏ qua trái dưới 1M Beli", FarmState, "IgnoreUnder1MBeli", false)
+createRowToggle(PageFarm, "Bỏ qua trái Player Drop / Spam", FarmState, "IgnorePlayerDrop", false)
+createActionBtn(PageFarm, "Thả Trái Đang Có (Drop Fruit)", Color3.fromRGB(195, 95, 52), function()
+    task.spawn(function()
+        local _, msg = dropOwnedFruits()
+        FarmStatusText = "Trạng thái: " .. msg
+    end)
+end)
 createRowToggle(PageFarm, "Auto Equip & Store + Webhook", FarmState, "AutoStore", true)
 createRowToggle(PageFarm, "Auto Nhặt Fist / God's Chalice + Webhook", FarmState, "AutoSpecial", true)
 
@@ -1971,6 +2350,7 @@ createRowToggle(PageHop, "Hop tìm Kiếm Legend", FarmState, "HopLegSword", fal
 createActionBtn(PageHop, "Hop sv ít người / ping thấp ngay", Color3.fromRGB(62, 92, 165), function()
     stopCurrentTween()
     setCharacterNoClip(false)
+    isHopping = false
     hopServer("Đang tìm sv ít người & ping thấp...")
 end)
 
@@ -1978,9 +2358,9 @@ end)
 -- NỘI DUNG TRANG 4: ESP
 -- ==========================================
 createRowToggle(PageEsp, "ESP Người chơi (Tên & HP)", ESPState, "Players", false, updateESP)
-createRowToggle(PageEsp, "ESP Trái [Spawn / Player Drop]", ESPState, "Fruits", false, updateESP)
+createRowToggle(PageEsp, "ESP Trái [Spawn / Drop / Giá Beli]", ESPState, "Fruits", true, updateESP)
 createRowToggle(PageEsp, "ESP Fist of Darkness & God's Chalice", ESPState, "SpecialItems", true, updateESP)
-createRowToggle(PageEsp, "ESP Rương Tiền (Bỏ Rengoku)", ESPState, "Chests", true, updateESP)
+createRowToggle(PageEsp, "ESP Rương Bạc / Vàng / KC", ESPState, "Chests", true, updateESP)
 createRowToggle(PageEsp, "ESP Rương Đảo Bí Ẩn", ESPState, "MirageChests", true, updateESP)
 createRowToggle(PageEsp, "ESP Hoa Tộc V2", ESPState, "Flowers", false, updateESP)
 
@@ -2191,9 +2571,9 @@ SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
     local q = string.lower(trimText(SearchBox.Text))
     local mapOrder = {
         {key = "Status", words = {"trang thai", "status", "jobid", "server", "ping", "fps", "chalice", "fist", "mirage", "bi an", "boss", "4h"}},
-        {key = "Farm", words = {"farm", "ruong", "tien", "dao bi an", "mirage", "chest", "fruit", "store", "toc do", "tween", "fist", "chalice"}},
+        {key = "Farm", words = {"farm", "ruong", "bac", "vang", "kim cuong", "kc", "dao bi an", "mirage", "chest", "fruit", "store", "toc do", "tween", "fist", "chalice", "drop", "tha trai", "1m", "beli", "aim", "skill"}},
         {key = "Hop", words = {"hop", "ping", "it nguoi", "tele", "dao bi an", "mirage", "doi may chu", "fist", "chalice", "haki", "kiem"}},
-        {key = "Esp", words = {"esp", "nguoi", "hoa", "ruong", "dao bi an", "fruit", "fist", "chalice"}},
+        {key = "Esp", words = {"esp", "nguoi", "hoa", "ruong", "bac", "vang", "kim cuong", "kc", "dao bi an", "fruit", "fist", "chalice", "beli"}},
         {key = "Npc", words = {"npc", "kiem", "haki", "legend", "tween"}},
         {key = "Webhook", words = {"webhook", "discord", "link", "thong bao", "test"}},
         {key = "Config", words = {"config", "file", "copy", "luu", "doc"}}
@@ -2220,9 +2600,16 @@ SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
 end)
 
 -- ==========================================
--- VÒNG LẶP XỬ LÝ TWEEN, FARM, ĐẢO BÍ ẨN & HOP
+-- VÒNG LẶP XỬ LÝ TWEEN, FARM, AIM SKILL, ĐẢO BÍ ẨN & HOP
 -- ==========================================
 local sessionStart = os.clock()
+
+RunService.RenderStepped:Connect(function(dt)
+    if dt > 0 then fps = math.floor(1 / dt) end
+    if FarmState.AimSkill then
+        pcall(applyAimSkill)
+    end
+end)
 
 task.spawn(function()
     while ScreenGui and ScreenGui.Parent do
@@ -2311,10 +2698,12 @@ task.spawn(function()
                     handledAction = true
                     for _, item in ipairs(fruitsList) do
                         if not FarmState.AutoFruit then break end
-                        if item.part and item.part.Parent then
-                            FarmStatusText = string.format("Trạng thái: [%s] Bay tới %s", item.source, item.tool.Name)
+                        if item.part and item.part.Parent and not isFruitIgnoredByBeli(item.tool) then
+                            local dNow = getDistance(item.part.Position)
+                            local priceStr = item.beli and ("$" .. formatBeliShort(item.beli)) or "$?"
+                            FarmStatusText = string.format("Trạng thái: [%s] Bay nhặt %s (%s | %.0fm)", item.source, item.tool.Name, priceStr, dNow)
                             tweenToPosition(item.part.Position, function()
-                                return (not FarmState.AutoFruit) or (not item.part.Parent)
+                                return (not FarmState.AutoFruit) or (not item.part) or (not item.part.Parent) or isFruitIgnoredByBeli(item.tool)
                             end, {yOffset = 0.5, dwell = 0.2})
                             task.wait(0.2)
                             if FarmState.AutoStore then
@@ -2351,8 +2740,9 @@ task.spawn(function()
                 local chestObj, chestPart, dist = findNearestMoneyChest()
                 if chestObj and chestPart and isChestValid(chestObj) then
                     local uid = getUid(chestObj)
+                    local _, chestTierName = getChestTierInfo(chestObj)
                     handledAction = true
-                    FarmStatusText = string.format("Trạng thái: Bay tới %s (%.0fm) | Quét:%d", chestObj.Name, dist, scannedChestDebugCount)
+                    FarmStatusText = string.format("Trạng thái: Bay tới %s (%.0fm) | Quét:%d", chestTierName, dist, scannedChestDebugCount)
                     local lastPriorityCheck = 0
                     local reached = tweenToPosition(chestPart.Position, function()
                         if not FarmState.AutoChest or not isChestValid(chestObj) then
@@ -2469,9 +2859,6 @@ CloseBtn.MouseButton1Click:Connect(function()
 end)
 
 local fps = 60
-RunService.RenderStepped:Connect(function(dt)
-    if dt > 0 then fps = math.floor(1 / dt) end
-end)
 
 task.spawn(function()
     while ScreenGui.Parent do
